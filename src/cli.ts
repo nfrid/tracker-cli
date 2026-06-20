@@ -44,9 +44,25 @@ Environment:
 	program
 		.command(`${issueCommand.name} <issue-key>`)
 		.description(issueCommand.description)
-		.action(async (issueKey: string) => {
-			await issueCommand.run([issueKey], context);
-		});
+		.option(
+			"-f, --fields <fields>",
+			"comma-separated fields to include, or 'all' for all fields",
+			"summary,description,comments,mergeRequests",
+		)
+		.option("--raw", "skip output formatting")
+		.action(
+			async (issueKey: string, options: { fields: string; raw?: boolean }) => {
+				await issueCommand.run(
+					[
+						issueKey,
+						"--fields",
+						options.fields,
+						...(options.raw ? ["--raw"] : []),
+					],
+					context,
+				);
+			},
+		);
 
 	return program;
 }
