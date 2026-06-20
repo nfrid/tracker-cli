@@ -1,6 +1,7 @@
 # tracker-cli
 
-A Bun-powered TypeScript CLI for extracting and refining Yandex Tracker ticket data.
+A Bun-powered TypeScript CLI for extracting and refining Yandex Tracker ticket
+data.
 
 ## Requirements
 
@@ -15,7 +16,7 @@ bun install
 ## Run
 
 ```bash
-bun run start -- --help
+bun start -- --help
 ```
 
 Or directly:
@@ -23,6 +24,23 @@ Or directly:
 ```bash
 bun run src/index.ts --help
 ```
+
+Or link the bin script and run it instead:
+
+```bash
+bun link # one time only
+tracker-cli --help
+```
+
+## Configuration
+
+Create `.env` from `.env.example` and provide Yandex Tracker credentials:
+
+- `YANDEX_TRACKER_TOKEN` — OAuth or IAM token
+- `YANDEX_TRACKER_TOKEN_TYPE` — `oauth` (default) or `iam`
+- `YANDEX_TRACKER_ORG_ID` — organization ID for `X-Org-ID`
+- `YANDEX_TRACKER_CLOUD_ORG_ID` — optional cloud organization ID for
+  `X-Cloud-Org-ID`
 
 ## Scripts
 

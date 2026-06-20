@@ -1,0 +1,100 @@
+import { Command as CommanderCommand, CommanderError, Option } from "commander";
+
+import { issueCommand } from "./commands/issue.ts";
+import type { CommandContext } from "./commands/types.ts";
+import { CliError } from "./errors.ts";
+import { styles } from "./styles.ts";
+import { TrackerApiError } from "./tracker/client.ts";
+
+const VERSION = "0.1.0";
+
+function createProgram(context: CommandContext): CommanderCommand {
+	const program = new CommanderCommand();
+
+	program
+		.name("tracker-cli")
+		.description(
+			"A Bun-powered CLI for extracting and refining Yandex Tracker ticket data.",
+		)
+		.version(VERSION, "-v, --version", "output the version number")
+		.showSuggestionAfterError()
+		.exitOverride()
+		.configureOutput({
+			writeOut: (text) => context.stdout.write(text),
+			writeErr: (text) => context.stderr.write(text),
+			outputError: () => {},
+		});
+
+	program.addOption(
+		new Option("--color", "force colored output").conflicts("noColor"),
+	);
+	program.addOption(new Option("--no-color", "disable colored output"));
+
+	program.addHelpText(
+		"after",
+		`
+Environment:
+  YANDEX_TRACKER_ORG_ID       Yandex Tracker organization ID
+  YANDEX_TRACKER_TOKEN        OAuth or IAM token for Yandex Tracker API
+  YANDEX_TRACKER_TOKEN_TYPE   Token type: oauth (default) or iam
+  YANDEX_TRACKER_CLOUD_ORG_ID Optional cloud organization ID; uses X-Cloud-Org-ID
+`,
+	);
+
+	program
+		.command(`${issueCommand.name} <issue-key>`)
+		.description(issueCommand.description)
+		.action(async (issueKey: string) => {
+			await issueCommand.run([issueKey], context);
+		});
+
+	return program;
+}
+
+export async function runCli(
+	args: string[],
+	context: CommandContext = {
+		stdout: process.stdout,
+		stderr: process.stderr,
+	},
+): Promise<void> {
+	try {
+		await createProgram(context).parseAsync(args, { from: "user" });
+	} catch (error) {
+		if (
+			error instanceof CommanderError &&
+			(error.code === "commander.helpDisplayed" ||
+				error.code === "commander.version")
+		) {
+			return;
+		}
+
+		throw error;
+	}
+}
+
+export function formatCliError(error: unknown): string {
+	if (error instanceof CommanderError) {
+		return styles.error(error.message);
+	}
+
+	if (error instanceof TrackerApiError) {
+		const details = error.responseBody ? `\n${error.responseBody}` : "";
+
+		return `${styles.error(error.message)}${details}`;
+	}
+
+	if (error instanceof Error) {
+		return styles.error(error.message);
+	}
+
+	return styles.error(String(error));
+}
+
+export function getCliExitCode(error: unknown): number {
+	if (error instanceof CommanderError) {
+		return error.exitCode;
+	}
+
+	return error instanceof CliError ? error.exitCode : 1;
+}

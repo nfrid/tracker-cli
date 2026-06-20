@@ -23,5 +23,10 @@
 		"@biomejs/biome": "2.5.0",
 		"@types/bun": "latest",
 		"typescript": "6.0.3"
+	},
+	"dependencies": {
+		"chalk": "5.6.2",
+		"commander": "15.0.0",
+		"zod": "4.4.3"
 	}
 }
