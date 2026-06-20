@@ -1,0 +1,27 @@
+{
+	"name": "tracker-cli",
+	"version": "0.1.0",
+	"description": "CLI for extracting and refining Yandex Tracker ticket data.",
+	"type": "module",
+	"private": true,
+	"module": "src/index.ts",
+	"bin": {
+		"tracker-cli": "./src/index.ts"
+	},
+	"scripts": {
+		"start": "bun run src/index.ts",
+		"dev": "bun --watch src/index.ts",
+		"typecheck": "tsc --noEmit",
+		"lint": "biome lint .",
+		"lint:fix": "biome lint --write .",
+		"format": "biome format .",
+		"format:fix": "biome format --write .",
+		"check": "bun run typecheck && biome check .",
+		"check:fix": "biome check --write ."
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.5.0",
+		"@types/bun": "latest",
+		"typescript": "6.0.3"
+	}
+}
