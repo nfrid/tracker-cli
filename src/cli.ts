@@ -1,5 +1,6 @@
 import { Command as CommanderCommand, CommanderError, Option } from "commander";
 
+import { attachmentsCommand } from "./commands/attachments.ts";
 import { issueCommand } from "./commands/issue.ts";
 import type { CommandContext } from "./commands/types.ts";
 import { CliError } from "./errors.ts";
@@ -63,6 +64,20 @@ Environment:
 				);
 			},
 		);
+
+	program
+		.command(`${attachmentsCommand.name} <issue-key>`)
+		.description(attachmentsCommand.description)
+		.option(
+			"--dir <path>",
+			"directory to write files into; defaults to a temp dir",
+		)
+		.action(async (issueKey: string, options: { dir?: string }) => {
+			await attachmentsCommand.run(
+				[issueKey, ...(options.dir ? ["--dir", options.dir] : [])],
+				context,
+			);
+		});
 
 	return program;
 }

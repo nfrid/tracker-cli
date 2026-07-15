@@ -88,13 +88,14 @@ export class TrackerClient {
 		return items;
 	}
 
-	private async get(
+	async getRaw(
 		path: string,
 		searchParams: Record<string, string> = {},
+		headers: Record<string, string> = {},
 	): Promise<Response> {
 		const url = this.createUrl(path, searchParams);
 		const response = await fetch(url, {
-			headers: this.createHeaders(),
+			headers: { ...this.createHeaders(), ...headers },
 		});
 
 		if (!response.ok) {
@@ -110,11 +111,21 @@ export class TrackerClient {
 		return response;
 	}
 
+	private async get(
+		path: string,
+		searchParams: Record<string, string> = {},
+	): Promise<Response> {
+		return this.getRaw(path, searchParams);
+	}
+
 	private createUrl(path: string, searchParams: Record<string, string>): URL {
 		const baseUrl = this.config.baseUrl.endsWith("/")
 			? this.config.baseUrl.slice(0, -1)
 			: this.config.baseUrl;
-		const url = new URL(`${baseUrl}${path}`);
+		const url =
+			path.startsWith("http://") || path.startsWith("https://")
+				? new URL(path)
+				: new URL(`${baseUrl}${path}`);
 
 		for (const [key, value] of Object.entries(searchParams)) {
 			url.searchParams.set(key, value);
