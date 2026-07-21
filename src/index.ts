@@ -1,43 +1,23 @@
-#!/usr/bin/env bun
+export { getTrackerConfig, type TrackerAuthType, type TrackerConfig } from "./config.ts";
+export { loadTrackerEnv } from "./env.ts";
+export { TrackerApiError, TrackerClient } from "./tracker/client.ts";
+export type {
+	IssueWithComments,
+	JsonObject,
+	JsonValue,
+} from "./tracker/schemas.ts";
 
-import { formatCliError, getCliExitCode, runCli } from "./cli.ts";
+export { downloadIssueAttachments } from "./attachments/download.ts";
+export type {
+	DownloadIssueAttachmentsOptions,
+	DownloadIssueAttachmentsResult,
+	DownloadedAttachment,
+} from "./attachments/download.ts";
 
-await loadProjectEnv();
-
-try {
-	await runCli(Bun.argv.slice(2));
-} catch (error) {
-	console.error(formatCliError(error));
-	process.exit(getCliExitCode(error));
-}
-
-async function loadProjectEnv(): Promise<void> {
-	const envFile = Bun.file(new URL("../.env", import.meta.url));
-
-	if (!(await envFile.exists())) {
-		return;
-	}
-
-	for (const line of (await envFile.text()).split(/\r?\n/)) {
-		const match = line.match(
-			/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)?\s*$/,
-		);
-
-		if (!match?.[1] || Bun.env[match[1]] !== undefined) {
-			continue;
-		}
-
-		Bun.env[match[1]] = parseEnvValue(match[2] ?? "");
-	}
-}
-
-function parseEnvValue(value: string): string {
-	const trimmed = value.trim();
-	const quote = trimmed[0];
-
-	if ((quote === '"' || quote === "'") && trimmed.at(-1) === quote) {
-		return trimmed.slice(1, -1);
-	}
-
-	return trimmed.replace(/\s+#.*$/, "");
-}
+export { formatIssue } from "./issues/format.ts";
+export {
+	ALL_ISSUE_FIELDS,
+	DEFAULT_ISSUE_FIELDS,
+	getIssue,
+} from "./issues/get-issue.ts";
+export type { GetIssueOptions, IssueFields } from "./issues/get-issue.ts";

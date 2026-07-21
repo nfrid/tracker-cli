@@ -22,7 +22,7 @@ bun start -- --help
 Or directly:
 
 ```bash
-bun run src/index.ts --help
+bun run src/bin.ts --help
 ```
 
 Or link the bin script and run it instead:
@@ -41,6 +41,31 @@ Create `.env` from `.env.example` and provide Yandex Tracker credentials:
 - `YANDEX_TRACKER_ORG_ID` — organization ID for `X-Org-ID`
 - `YANDEX_TRACKER_CLOUD_ORG_ID` — optional cloud organization ID for
   `X-Cloud-Org-ID`
+
+## Programmatic API
+
+Import the package entry point for in-process use:
+
+```ts
+import {
+  getIssue,
+  formatIssue,
+  downloadIssueAttachments,
+  loadTrackerEnv,
+  TrackerClient,
+  getTrackerConfig,
+} from "tracker-cli";
+
+await loadTrackerEnv();
+const issue = await getIssue("BTB-123", {
+  fields: ["summary", "description", "comments", "mergeRequests"],
+});
+const formatted = formatIssue(issue);
+```
+
+`getIssue` returns filtered Tracker JSON. `formatIssue` applies the CLI's
+human-oriented shaping. `downloadIssueAttachments` mirrors `attachments`. The
+CLI bin remains available for direct and agent workflows.
 
 ## Scripts
 
