@@ -1,12 +1,25 @@
 import { describe, expect, test } from "bun:test";
-import { lstat, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+	lstat,
+	mkdtemp,
+	readdir,
+	readFile,
+	rm,
+	symlink,
+	writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	normalizeAttachmentFilename,
 	readContentDispositionFilename,
 	sanitizeFilename,
 } from "./filenames.ts";
-import { writeAll, writeAttachmentResponse } from "./files.ts";
+import {
+	makeAttachmentDirectory,
+	writeAll,
+	writeAttachmentResponse,
+} from "./files.ts";
 
 describe("attachment filename and filesystem safety", () => {
 	test("loops short writes and rejects zero writes", async () => {
@@ -41,6 +54,77 @@ describe("attachment filename and filesystem safety", () => {
 		expect(sanitizeFilename("../../.hidden/CON\u0000.txt ")).toBe(
 			"_._.._.hidden_CON_.txt",
 		);
+		expect(
+			readContentDispositionFilename(
+				new Headers({
+					"content-disposition":
+						'attachment; filename="semi; \\"quoted\\".txt"',
+				}),
+			),
+		).toBe('semi; "quoted".txt');
+		expect(
+			readContentDispositionFilename(
+				new Headers({
+					"content-disposition":
+						'attachment; filename="unterminated; filename=fallback.txt',
+				}),
+			),
+		).toBeUndefined();
+		expect(sanitizeFilename('CON<bad>|?*:".txt')).toBe("CON_bad______.txt");
+		expect(sanitizeFilename("😀".repeat(100)).length).toBe(120);
+		expect(
+			new TextEncoder().encode(sanitizeFilename("😀".repeat(100))).byteLength,
+		).toBe(240);
+		expect(() => normalizeAttachmentFilename("😀".repeat(61))).toThrow();
+		expect(() => normalizeAttachmentFilename("\ud800")).toThrow();
+		expect(() => normalizeAttachmentFilename("\udc00")).toThrow();
+		expect(sanitizeFilename("\ud800x\udc00")).toBe("_x_");
+	});
+
+	test("cleans stream failures and protects symlink targets", async () => {
+		const directory = await mkdtemp(
+			join(tmpdir(), "tracker-attachment-stream-"),
+		);
+		const outside = join(directory, "outside.txt");
+		try {
+			await writeFile(outside, "safe");
+			await symlink(outside, join(directory, "target.txt"));
+			const stream = new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(new TextEncoder().encode("partial"));
+					controller.error(new Error("stream"));
+				},
+			});
+			await expect(
+				writeAttachmentResponse(new Response(stream), directory, "failed.txt"),
+			).rejects.toThrow("could not be written");
+			expect(await readFile(outside, "utf8")).toBe("safe");
+			expect(
+				(await readdir(directory)).filter((name) => name.includes("failed"))
+					.length,
+			).toBe(0);
+			await writeAttachmentResponse(
+				new Response("new"),
+				directory,
+				"target.txt",
+			);
+			expect(await readFile(outside, "utf8")).toBe("safe");
+		} finally {
+			await rm(directory, { recursive: true, force: true });
+		}
+	});
+
+	test("rejects unusable output paths", async () => {
+		const directory = await mkdtemp(
+			join(tmpdir(), "tracker-attachment-unusable-"),
+		);
+		const file = join(directory, "file");
+		try {
+			await writeFile(file, "not-dir");
+			await expect(makeAttachmentDirectory(file)).rejects.toThrow("not usable");
+		} finally {
+			await rm(directory, { recursive: true, force: true });
+		}
 	});
 
 	test("streams without overwrite and uses deterministic collisions", async () => {

@@ -365,13 +365,17 @@ export const attachmentsCommand: Command = {
 					? parsed.filename === undefined
 						? await uploadAttachment(parsed.issue, Bun.file(parsed.file), {
 								config,
+								multipartName: filename,
 							})
 						: await uploadAttachment(parsed.issue, Bun.file(parsed.file), {
 								config,
 								filename,
 							})
 					: parsed.filename === undefined
-						? await uploadTemporaryAttachment(Bun.file(parsed.file), { config })
+						? await uploadTemporaryAttachment(Bun.file(parsed.file), {
+								config,
+								multipartName: filename,
+							})
 						: await uploadTemporaryAttachment(Bun.file(parsed.file), {
 								config,
 								filename,

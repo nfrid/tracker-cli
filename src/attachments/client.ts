@@ -59,6 +59,14 @@ const REQUEST_KEYS = [
 	"maxRetries",
 	"maxRetryDelayMs",
 ] as const;
+const TRUSTED_BLOB_TYPE_GETTER = Object.getOwnPropertyDescriptor(
+	Blob.prototype,
+	"type",
+)?.get;
+const TRUSTED_FILE_NAME_GETTER =
+	typeof File === "undefined"
+		? undefined
+		: Object.getOwnPropertyDescriptor(File.prototype, "name")?.get;
 
 /** Adapter that keeps official attachment operations out of TrackerClient. */
 export class TrackerAttachmentsClient implements AttachmentsRequestClient {
@@ -226,6 +234,7 @@ async function upload(
 	assertServiceOptions(options, "Upload attachment options", [
 		...SHARED_KEYS,
 		"filename",
+		"multipartName",
 	]);
 	if (!(file instanceof Blob)) {
 		throw new CliError(
@@ -235,11 +244,14 @@ async function upload(
 		);
 	}
 	const filenameValue = readDataProperty(options, "filename");
+	const multipartNameValue = readDataProperty(options, "multipartName");
 	const hasFilename =
 		filenameValue.present && filenameValue.value !== undefined;
 	const filename = hasFilename
 		? normalizeAttachmentFilename(filenameValue.value)
-		: inferBlobFilename(file);
+		: multipartNameValue.present && multipartNameValue.value !== undefined
+			? normalizeAttachmentFilename(multipartNameValue.value)
+			: inferBlobFilename(file);
 	const built = temporary
 		? buildUploadTemporaryAttachmentRequest(hasFilename ? { filename } : {})
 		: buildUploadAttachmentRequest(issue as string, {
@@ -250,7 +262,8 @@ async function upload(
 	// with its absolute source path; the Blob remains lazy until fetch reads it.
 	let fileType: string;
 	try {
-		fileType = file.type;
+		if (!TRUSTED_BLOB_TYPE_GETTER) throw new Error();
+		fileType = Reflect.apply(TRUSTED_BLOB_TYPE_GETTER, file, []);
 	} catch {
 		throw new CliError(
 			"Attachment file metadata is invalid.",
@@ -288,14 +301,28 @@ async function upload(
 
 function inferBlobFilename(file: Blob): string {
 	let name: unknown;
+	let ownName: PropertyDescriptor | undefined;
 	try {
-		name = (file as Blob & { name?: unknown }).name;
+		ownName = Object.getOwnPropertyDescriptor(file, "name");
 	} catch {
 		throw new CliError(
 			"Attachment file metadata is invalid.",
 			1,
 			"INVALID_ARGUMENT",
 		);
+	}
+	if (ownName && Object.hasOwn(ownName, "value")) {
+		name = ownName.value;
+	} else if (TRUSTED_FILE_NAME_GETTER && file instanceof File) {
+		try {
+			name = Reflect.apply(TRUSTED_FILE_NAME_GETTER, file, []);
+		} catch {
+			throw new CliError(
+				"Attachment file metadata is invalid.",
+				1,
+				"INVALID_ARGUMENT",
+			);
+		}
 	}
 	if (typeof name !== "string" || name.length === 0) return "attachment";
 	const slash = Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\"));

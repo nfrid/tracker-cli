@@ -33,7 +33,10 @@ export type ListAttachmentsOptions = AttachmentsServiceOptions & {
 
 export type AttachmentFile = Blob;
 export type UploadAttachmentOptions = AttachmentsServiceOptions & {
+	/** Optional documented query filename. */
 	filename?: string;
+	/** Safe multipart basename used when query filename is omitted. */
+	multipartName?: string;
 };
 export type UploadTemporaryAttachmentOptions = UploadAttachmentOptions;
 export type UploadTemporaryAttachmentResult = AttachmentUploadResponse;

@@ -9,9 +9,9 @@ import {
 } from "./filenames.ts";
 
 export async function makeAttachmentDirectory(dir?: string): Promise<string> {
-	const requested =
-		dir ?? (await mkdtemp(join(tmpdir(), "tracker-attachments-")));
 	try {
+		const requested =
+			dir ?? (await mkdtemp(join(tmpdir(), "tracker-attachments-")));
 		await mkdir(requested, { recursive: true });
 		return await realpath(requested);
 	} catch {
@@ -76,11 +76,13 @@ export async function writeAttachmentResponse(
 	const target = await openUnique(directory, withExtension);
 	let completed = false;
 	let cancelReader: { cancel(): Promise<void> } | undefined;
+	let releaseReader: (() => void) | undefined;
 	let primaryError: unknown;
 	try {
 		if (response.body) {
 			const reader = response.body.getReader();
 			cancelReader = reader;
+			releaseReader = () => reader.releaseLock();
 			while (true) {
 				const chunk = await reader.read();
 				if (chunk.done) break;
@@ -98,6 +100,11 @@ export async function writeAttachmentResponse(
 	} finally {
 		if (!completed && cancelReader)
 			await cancelReader.cancel().catch(() => undefined);
+		try {
+			releaseReader?.();
+		} catch {
+			/* lock cleanup is best effort */
+		}
 		let closeFailed = false;
 		try {
 			await target.handle.close();

@@ -89,6 +89,49 @@ describe("official attachment service", () => {
 		}
 	});
 
+	test("does not invoke caller-defined Blob or File metadata getters", async () => {
+		let getterCalls = 0;
+		class EvilBlob extends Blob {
+			override get type(): string {
+				getterCalls += 1;
+				return "evil";
+			}
+			get name(): string {
+				getterCalls += 1;
+				return "../evil";
+			}
+		}
+		class EvilFile extends File {
+			override get type(): string {
+				getterCalls += 1;
+				return "evil";
+			}
+			override get name(): string {
+				getterCalls += 1;
+				return "../evil";
+			}
+		}
+		const seen: string[] = [];
+		const client = {
+			request: async (_path: string, options: RequestInit) => {
+				const file = (options.body as FormData).get("file") as Blob & {
+					name?: string;
+				};
+				seen.push(`${file.name}:${file.type}`);
+				return 1;
+			},
+		};
+		await uploadTemporaryAttachment(new EvilBlob(["x"]), {
+			client: client as never,
+		});
+		await uploadTemporaryAttachment(new EvilFile(["x"], "safe.txt"), {
+			client: client as never,
+		});
+		expect(getterCalls).toBe(0);
+		expect(seen[0]).toBe("attachment:");
+		expect(seen[1]).toBe("safe.txt:");
+	});
+
 	test("rejects unknown options before resolving configuration", async () => {
 		await expect(listAttachments("I", { nope: true } as never)).rejects.toThrow(
 			"Unknown List attachments options key",
