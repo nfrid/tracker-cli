@@ -39,6 +39,8 @@ Acceptance criteria:
 
 ### Phase 1: HTTP request layer
 
+Status: complete.
+
 Introduce a shared request primitive supporting method, query, JSON body,
 headers, response schema, timeout, and external abort signals. Build typed
 methods for search, count, create, update, transitions, and resolutions on top.

@@ -1,0 +1,607 @@
+import type { z } from "zod";
+import type { TrackerConfig } from "../config.ts";
+
+export type TrackerErrorCode =
+	| "HTTP_ERROR"
+	| "INVALID_RESPONSE"
+	| "NETWORK_ERROR"
+	| "PARSE_ERROR"
+	| "TIMEOUT"
+	| "ABORTED";
+
+export class TrackerApiError extends Error {
+	override readonly name = "TrackerApiError";
+	readonly code: TrackerErrorCode;
+
+	constructor(
+		message: string,
+		readonly status: number,
+		readonly responseBody = "",
+		options: { code?: TrackerErrorCode } = {},
+	) {
+		super(message);
+		this.code = options.code ?? "HTTP_ERROR";
+	}
+}
+
+export type TrackerHeaders =
+	| Headers
+	| Record<string, string>
+	| Array<[string, string]>;
+export type TrackerQueryValue = string | number | boolean | null | undefined;
+export type TrackerQuery =
+	| URLSearchParams
+	| Record<string, TrackerQueryValue | TrackerQueryValue[]>;
+
+export type TrackerRequestOptions = {
+	method?: string;
+	query?: TrackerQuery;
+	body?: unknown;
+	headers?: TrackerHeaders;
+	schema?: z.ZodTypeAny;
+	timeoutMs?: number;
+	signal?: AbortSignal;
+	/** Maximum number of retries after the first safe read request. */
+	maxRetries?: number;
+	/** Maximum time spent waiting for one Retry-After value. */
+	maxRetryDelayMs?: number;
+	/** Allow bounded retries for a POST endpoint that is semantically read-only. */
+	retrySafeRead?: boolean;
+	/** Permit an empty successful response when a schema is supplied. */
+	allowEmpty?: boolean;
+	/** Observe the final successful response before its body is parsed. */
+	onResponse?: (response: Response) => void;
+};
+
+type RequestWithSchema<T> = Omit<
+	TrackerRequestOptions,
+	"schema" | "allowEmpty"
+> & {
+	schema: z.ZodType<T>;
+	allowEmpty?: false;
+};
+
+type RequestWithOptionalSchema<T> = Omit<
+	TrackerRequestOptions,
+	"schema" | "allowEmpty"
+> & {
+	schema: z.ZodType<T>;
+	allowEmpty: true;
+};
+
+type RequestWithoutSchema = Omit<
+	TrackerRequestOptions,
+	"schema" | "allowEmpty"
+> & {
+	schema?: undefined;
+	allowEmpty?: undefined;
+};
+
+export const DEFAULT_MAX_RETRIES = 2;
+export const DEFAULT_MAX_RETRY_DELAY_MS = 1_000;
+
+const RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
+
+export function buildTrackerUrl(
+	config: TrackerConfig,
+	path: string,
+	query: TrackerQuery = {},
+): URL {
+	const baseUrl = config.baseUrl.endsWith("/")
+		? config.baseUrl.slice(0, -1)
+		: config.baseUrl;
+	const url =
+		path.startsWith("http://") || path.startsWith("https://")
+			? new URL(path)
+			: new URL(`${baseUrl}${path}`);
+
+	if (query instanceof URLSearchParams) {
+		for (const [key, value] of query) {
+			url.searchParams.append(key, value);
+		}
+		return url;
+	}
+
+	for (const [key, value] of Object.entries(query)) {
+		if (Array.isArray(value)) {
+			for (const item of value) {
+				if (item !== null && item !== undefined) {
+					url.searchParams.append(key, String(item));
+				}
+			}
+			continue;
+		}
+
+		if (value !== null && value !== undefined) {
+			url.searchParams.set(key, String(value));
+		}
+	}
+
+	return url;
+}
+
+export function request<T>(
+	config: TrackerConfig,
+	path: string,
+	options: RequestWithOptionalSchema<T>,
+): Promise<T | undefined>;
+export function request<T>(
+	config: TrackerConfig,
+	path: string,
+	options: RequestWithSchema<T>,
+): Promise<T>;
+export function request(
+	config: TrackerConfig,
+	path: string,
+	options?: RequestWithoutSchema,
+): Promise<Response>;
+export async function request<T>(
+	config: TrackerConfig,
+	path: string,
+	options: TrackerRequestOptions = {},
+): Promise<T | undefined | Response> {
+	const method = (options.method ?? "GET").toUpperCase();
+	const url = buildTrackerUrl(config, path, options.query);
+	const headers = createHeaders(config, options.headers);
+	const body = createBody(options.body, headers);
+	const controller = new AbortController();
+	const maxRetries = normalizeNonNegativeInteger(
+		options.maxRetries,
+		DEFAULT_MAX_RETRIES,
+	);
+	const maxRetryDelayMs = normalizeNonNegativeInteger(
+		options.maxRetryDelayMs,
+		DEFAULT_MAX_RETRY_DELAY_MS,
+	);
+	const timeoutMs = normalizeTimeout(options.timeoutMs);
+	let timedOut = false;
+	let externallyAborted = false;
+	let timeoutId: ReturnType<typeof setTimeout> | undefined;
+
+	if (options.signal?.aborted) {
+		throw createAbortError();
+	}
+
+	const abortFromExternalSignal = (): void => {
+		externallyAborted = true;
+		controller.abort();
+	};
+
+	if (options.signal) {
+		options.signal.addEventListener("abort", abortFromExternalSignal, {
+			once: true,
+		});
+	}
+
+	if (timeoutMs !== undefined) {
+		timeoutId = setTimeout(() => {
+			timedOut = true;
+			controller.abort();
+		}, timeoutMs);
+	}
+
+	try {
+		for (let attempt = 0; ; attempt += 1) {
+			let response: Response;
+
+			try {
+				response = await fetchWithSignal(
+					url,
+					{
+						method,
+						headers,
+						body,
+						signal: controller.signal,
+					},
+					controller.signal,
+				);
+			} catch {
+				if (timedOut) {
+					throw createTimeoutError(timeoutMs);
+				}
+
+				if (externallyAborted || controller.signal.aborted) {
+					throw createAbortError();
+				}
+
+				throw new TrackerApiError(
+					"Yandex Tracker API request could not be completed",
+					0,
+					"",
+					{ code: "NETWORK_ERROR" },
+				);
+			}
+
+			if (!response.ok) {
+				const retryDelay = getRetryDelay(
+					response,
+					method,
+					attempt,
+					maxRetries,
+					maxRetryDelayMs,
+					options.retrySafeRead === true,
+				);
+
+				if (retryDelay !== undefined) {
+					void response.body?.cancel();
+					await sleep(retryDelay, controller.signal);
+					continue;
+				}
+
+				throw await raceWithSignal(
+					() => createHttpError(response, config.token),
+					controller.signal,
+				);
+			}
+
+			options.onResponse?.(response);
+
+			if (options.schema === undefined) {
+				return response;
+			}
+
+			const schema = options.schema;
+			const parsed = await raceWithSignal(
+				() => parseResponse(response, schema, config.token),
+				controller.signal,
+			);
+
+			if (parsed === undefined && options.allowEmpty !== true) {
+				throw createEmptyResponseError(response);
+			}
+
+			return parsed as T | undefined;
+		}
+	} catch (error) {
+		if (error instanceof TrackerApiError) {
+			throw error;
+		}
+
+		if (timedOut) {
+			throw createTimeoutError(timeoutMs);
+		}
+
+		if (externallyAborted || controller.signal.aborted) {
+			throw createAbortError();
+		}
+
+		throw new TrackerApiError(
+			"Yandex Tracker API request could not be completed",
+			0,
+			"",
+			{ code: "NETWORK_ERROR" },
+		);
+	} finally {
+		if (timeoutId !== undefined) {
+			clearTimeout(timeoutId);
+		}
+		options.signal?.removeEventListener("abort", abortFromExternalSignal);
+	}
+}
+
+function createHeaders(
+	config: TrackerConfig,
+	extraHeaders: TrackerHeaders | undefined,
+): Headers {
+	const headers = new Headers({
+		Accept: "application/json",
+		Authorization: `${config.authType === "oauth" ? "OAuth" : "Bearer"} ${config.token}`,
+		...(config.cloudOrgId
+			? { "X-Cloud-Org-ID": config.cloudOrgId }
+			: config.orgId
+				? { "X-Org-ID": config.orgId }
+				: {}),
+	});
+
+	if (extraHeaders) {
+		for (const [key, value] of new Headers(extraHeaders)) {
+			headers.set(key, value);
+		}
+	}
+
+	return headers;
+}
+
+function createBody(body: unknown, headers: Headers): string | undefined {
+	if (body === undefined) {
+		return undefined;
+	}
+
+	if (!headers.has("content-type")) {
+		headers.set("content-type", "application/json");
+	}
+
+	try {
+		return JSON.stringify(body);
+	} catch {
+		throw new TrackerApiError(
+			"Yandex Tracker API request body could not be serialized",
+			0,
+			"",
+			{ code: "INVALID_RESPONSE" },
+		);
+	}
+}
+
+function raceWithSignal<T>(
+	operation: () => Promise<T>,
+	signal: AbortSignal,
+): Promise<T> {
+	if (signal.aborted) {
+		return Promise.reject(new RequestCancelledError());
+	}
+
+	return new Promise<T>((resolve, reject) => {
+		let settled = false;
+
+		const onAbort = (): void => {
+			if (settled) {
+				return;
+			}
+			settled = true;
+			reject(new RequestCancelledError());
+		};
+
+		const cleanup = (): void => {
+			signal.removeEventListener("abort", onAbort);
+		};
+
+		signal.addEventListener("abort", onAbort, { once: true });
+		Promise.resolve()
+			.then(operation)
+			.then(
+				(value) => {
+					if (settled) {
+						return;
+					}
+					settled = true;
+					cleanup();
+					resolve(value);
+				},
+				(error: unknown) => {
+					if (settled) {
+						return;
+					}
+					settled = true;
+					cleanup();
+					reject(error);
+				},
+			);
+	});
+}
+
+async function fetchWithSignal(
+	input: URL,
+	init: RequestInit,
+	signal: AbortSignal,
+): Promise<Response> {
+	if (signal.aborted) {
+		throw new RequestCancelledError();
+	}
+
+	return new Promise<Response>((resolve, reject) => {
+		let settled = false;
+
+		const onAbort = (): void => {
+			if (settled) {
+				return;
+			}
+			settled = true;
+			reject(new RequestCancelledError());
+		};
+
+		const cleanup = (): void => {
+			signal.removeEventListener("abort", onAbort);
+		};
+
+		signal.addEventListener("abort", onAbort, { once: true });
+		Promise.resolve()
+			.then(() => fetch(input, { ...init, signal }))
+			.then(
+				(response) => {
+					if (settled) {
+						return;
+					}
+					settled = true;
+					cleanup();
+					resolve(response);
+				},
+				(error: unknown) => {
+					if (settled) {
+						return;
+					}
+					settled = true;
+					cleanup();
+					reject(error);
+				},
+			);
+	});
+}
+
+async function createHttpError(
+	response: Response,
+	token: string,
+): Promise<TrackerApiError> {
+	let body = "";
+
+	try {
+		body = await response.text();
+	} catch {
+		return new TrackerApiError(
+			`Yandex Tracker API request failed with ${response.status} ${redact(response.statusText, token)}`,
+			response.status,
+			"",
+			{ code: "HTTP_ERROR" },
+		);
+	}
+
+	return new TrackerApiError(
+		`Yandex Tracker API request failed with ${response.status} ${redact(response.statusText, token)}`,
+		response.status,
+		redact(body, token),
+		{ code: "HTTP_ERROR" },
+	);
+}
+
+export async function parseResponse<T>(
+	response: Response,
+	schema: z.ZodType<T>,
+	token: string,
+): Promise<T | undefined> {
+	let body: string;
+
+	try {
+		body = await response.text();
+	} catch {
+		throw new TrackerApiError(
+			"Yandex Tracker API response could not be read",
+			response.status,
+			"",
+			{ code: "PARSE_ERROR" },
+		);
+	}
+
+	if (body.trim() === "") {
+		return undefined;
+	}
+
+	let value: unknown;
+
+	try {
+		value = JSON.parse(body);
+	} catch {
+		throw new TrackerApiError(
+			"Yandex Tracker API returned malformed JSON",
+			response.status,
+			redact(body, token),
+			{ code: "PARSE_ERROR" },
+		);
+	}
+
+	try {
+		return schema.parse(value);
+	} catch {
+		throw new TrackerApiError(
+			"Yandex Tracker API returned an invalid response",
+			response.status,
+			redact(body, token),
+			{ code: "INVALID_RESPONSE" },
+		);
+	}
+}
+
+function getRetryDelay(
+	response: Response,
+	method: string,
+	attempt: number,
+	maxRetries: number,
+	maxRetryDelayMs: number,
+	retrySafeRead: boolean,
+): number | undefined {
+	if (
+		(method !== "GET" && !(method === "POST" && retrySafeRead)) ||
+		!RETRYABLE_STATUSES.has(response.status) ||
+		attempt >= maxRetries
+	) {
+		return undefined;
+	}
+
+	const retryAfter = response.headers.get("retry-after");
+
+	if (retryAfter === null) {
+		return undefined;
+	}
+
+	const seconds = Number(retryAfter);
+	const milliseconds = Number.isFinite(seconds)
+		? Math.max(0, seconds * 1_000)
+		: Math.max(0, Date.parse(retryAfter) - Date.now());
+
+	if (!Number.isFinite(milliseconds)) {
+		return undefined;
+	}
+
+	return Math.min(milliseconds, maxRetryDelayMs);
+}
+
+function sleep(milliseconds: number, signal: AbortSignal): Promise<void> {
+	if (milliseconds <= 0) {
+		if (signal.aborted) {
+			throw new RequestCancelledError();
+		}
+		return Promise.resolve();
+	}
+
+	return new Promise<void>((resolve, reject) => {
+		let timeoutId: ReturnType<typeof setTimeout> | undefined;
+
+		const onAbort = (): void => {
+			if (timeoutId !== undefined) {
+				clearTimeout(timeoutId);
+			}
+			signal.removeEventListener("abort", onAbort);
+			reject(new RequestCancelledError());
+		};
+
+		timeoutId = setTimeout(() => {
+			signal.removeEventListener("abort", onAbort);
+			resolve();
+		}, milliseconds);
+		signal.addEventListener("abort", onAbort, { once: true });
+	});
+}
+
+function createEmptyResponseError(response: Response): TrackerApiError {
+	return new TrackerApiError(
+		"Yandex Tracker API returned an empty response",
+		response.status,
+		"",
+		{ code: "INVALID_RESPONSE" },
+	);
+}
+
+function createTimeoutError(timeoutMs: number | undefined): TrackerApiError {
+	const duration =
+		timeoutMs === undefined ? "the configured" : `${timeoutMs}ms`;
+	return new TrackerApiError(
+		`Yandex Tracker API request timed out after ${duration}`,
+		0,
+		"",
+		{ code: "TIMEOUT" },
+	);
+}
+
+function createAbortError(): TrackerApiError {
+	return new TrackerApiError("Yandex Tracker API request was aborted", 0, "", {
+		code: "ABORTED",
+	});
+}
+
+function normalizeTimeout(value: number | undefined): number | undefined {
+	if (value === undefined) {
+		return undefined;
+	}
+
+	return Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function normalizeNonNegativeInteger(
+	value: number | undefined,
+	fallback: number,
+): number {
+	return value !== undefined && Number.isInteger(value) && value >= 0
+		? value
+		: fallback;
+}
+
+function redact(value: string, token: string): string {
+	if (!token) {
+		return value;
+	}
+
+	return value
+		.replaceAll(token, "[REDACTED]")
+		.replaceAll(encodeURIComponent(token), "[REDACTED]");
+}
+
+class RequestCancelledError extends Error {}
