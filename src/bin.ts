@@ -1,13 +1,17 @@
 #!/usr/bin/env bun
 
-import { formatCliError, getCliExitCode, runCli } from "./cli.ts";
+import { formatCliError, getCliExitCode, isJsonMode, runCli } from "./cli.ts";
 import { loadTrackerEnv } from "./env.ts";
 
-await loadTrackerEnv();
+const args = Bun.argv.slice(2);
+const json = isJsonMode(args);
 
 try {
-	await runCli(Bun.argv.slice(2));
+	await loadTrackerEnv();
+	await runCli(args);
 } catch (error) {
-	console.error(formatCliError(error));
+	if (!json) {
+		console.error(formatCliError(error));
+	}
 	process.exit(getCliExitCode(error));
 }

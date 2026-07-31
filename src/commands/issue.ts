@@ -1,3 +1,4 @@
+import { writeCommandOutput } from "../cli/output.ts";
 import { CliError } from "../errors.ts";
 import { formatIssue } from "../issues/format.ts";
 import { getIssue } from "../issues/get-issue.ts";
@@ -15,13 +16,13 @@ export const issueCommand: Command = {
 	name: "issue",
 	description: "Fetch a Yandex Tracker issue.",
 	usage:
-		"tracker-cli issue <issue-key> [-f summary,description,comments,mergeRequests|all] [--raw]",
+		"tracker-cli issue <issue-key> [-f summary,description,comments,mergeRequests|all] [--raw] [--json]",
 	async run(args, context) {
-		const { issueKey, fields, raw } = parseIssueArgs(args);
+		const { issueKey, fields, raw, json } = parseIssueArgs(args);
 		const issue = await getIssue(issueKey, { fields });
 		const outputIssue = raw ? issue : formatIssue(issue);
 
-		context.stdout.write(`${JSON.stringify(outputIssue, null, 2)}\n`);
+		writeCommandOutput(context, outputIssue, json);
 	},
 };
 
@@ -29,26 +30,22 @@ function parseIssueArgs(args: string[]): {
 	issueKey: string;
 	fields: IssueFields;
 	raw: boolean;
+	json: boolean;
 } {
-	const issueKey = args[0];
-
-	if (!issueKey) {
-		throw new CliError(`Missing issue key. Usage: ${issueCommand.usage}`);
-	}
-
+	let issueKey: string | undefined;
 	let fields: IssueFields = [...DEFAULT_FIELDS];
 	let raw = false;
-	const remainingArgs = args.slice(1);
+	let json = false;
 
-	for (let index = 0; index < remainingArgs.length; index += 1) {
-		const arg = remainingArgs[index];
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
 
 		if (arg === undefined) {
 			break;
 		}
 
 		if (arg === "-f" || arg === "--fields") {
-			const value = remainingArgs[index + 1];
+			const value = args[index + 1];
 
 			if (!value) {
 				throw new CliError(
@@ -71,12 +68,26 @@ function parseIssueArgs(args: string[]): {
 			continue;
 		}
 
+		if (arg === "--json") {
+			json = true;
+			continue;
+		}
+
+		if (issueKey === undefined) {
+			issueKey = arg;
+			continue;
+		}
+
 		throw new CliError(
 			`Unexpected argument: ${arg}. Usage: ${issueCommand.usage}`,
 		);
 	}
 
-	return { issueKey, fields, raw };
+	if (!issueKey) {
+		throw new CliError(`Missing issue key. Usage: ${issueCommand.usage}`);
+	}
+
+	return { issueKey, fields, raw, json };
 }
 
 function parseFields(value: string): IssueFields {

@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { runCli } from "./cli.ts";
+import { CommanderError } from "commander";
+import { getCliExitCode, runCli } from "./cli.ts";
 import type { CommandContext } from "./commands/types.ts";
+import { CliError } from "./errors.ts";
+import { TrackerApiError } from "./tracker/client.ts";
 
 const originalFetch = globalThis.fetch;
 const originalEnv = {
@@ -64,6 +67,52 @@ describe("runCli", () => {
 		expect(output.stderr()).toBe("");
 	});
 
+	test("wraps formatted output for every normal --json placement", async () => {
+		for (const args of [
+			["--json", "issue", "BTB-1"],
+			["issue", "--json", "BTB-1"],
+			["issue", "BTB-1", "--json"],
+		]) {
+			mockIssueFetch();
+			const output = createOutput();
+
+			await runCli(args, output.context);
+
+			expect(JSON.parse(output.stdout())).toEqual({
+				schemaVersion: 1,
+				ok: true,
+				data: {
+					summary: "Inspect linked work",
+					comments: [],
+					mergeRequests: null,
+				},
+			});
+			expect(output.stderr()).toBe("");
+		}
+	});
+
+	test("wraps raw issue data without changing its contents", async () => {
+		mockIssueFetch();
+		const output = createOutput();
+
+		await runCli(
+			["--json", "issue", "BTB-1", "--fields", "summary,assignee", "--raw"],
+			output.context,
+		);
+
+		expect(JSON.parse(output.stdout())).toEqual({
+			schemaVersion: 1,
+			ok: true,
+			data: {
+				summary: "Inspect linked work",
+				assignee: {
+					display: "Ada Lovelace",
+					cloudUid: "hidden",
+				},
+			},
+		});
+	});
+
 	test("reports when an issue has no attachment links", async () => {
 		mockIssueFetch();
 		const output = createOutput();
@@ -71,6 +120,20 @@ describe("runCli", () => {
 		await runCli(["attachments", "BTB-1"], output.context);
 
 		expect(output.stdout()).toBe("No attachment links found.\n");
+		expect(output.stderr()).toBe("");
+	});
+
+	test("uses null as the deliberate JSON value for no attachments", async () => {
+		mockIssueFetch();
+		const output = createOutput();
+
+		await runCli(["attachments", "--json", "BTB-1"], output.context);
+
+		expect(JSON.parse(output.stdout())).toEqual({
+			schemaVersion: 1,
+			ok: true,
+			data: null,
+		});
 		expect(output.stderr()).toBe("");
 	});
 
@@ -90,6 +153,96 @@ describe("runCli", () => {
 			"missing required argument 'issue-key'",
 		);
 		expect(output.stdout()).toBe("");
+	});
+
+	test("writes one argument error envelope with no stderr data", async () => {
+		const output = createOutput();
+
+		await expect(runCli(["--json", "issue"], output.context)).rejects.toThrow();
+
+		expect(JSON.parse(output.stdout())).toEqual({
+			schemaVersion: 1,
+			ok: false,
+			error: {
+				code: "INVALID_ARGUMENT",
+				message: expect.any(String),
+			},
+		});
+		expect(output.stdout().match(/"schemaVersion"/g)).toHaveLength(1);
+		expect(output.stderr()).toBe("");
+	});
+
+	test("maps auth failures and excludes raw response secrets", async () => {
+		globalThis.fetch = (async () =>
+			Response.json(
+				{ token: "test-token", error: "unauthorized" },
+				{ status: 401 },
+			)) as unknown as typeof fetch;
+		const output = createOutput();
+
+		await expect(
+			runCli(["issue", "BTB-1", "--json"], output.context),
+		).rejects.toBeInstanceOf(TrackerApiError);
+
+		expect(JSON.parse(output.stdout())).toEqual({
+			schemaVersion: 1,
+			ok: false,
+			error: {
+				code: "AUTH_ERROR",
+				message: "Tracker authentication failed",
+			},
+		});
+		expect(output.stdout()).not.toContain("test-token");
+		expect(output.stderr()).toBe("");
+	});
+
+	test("maps not-found failures to a stable envelope code", async () => {
+		globalThis.fetch = (async () =>
+			Response.json(
+				{ error: "not found" },
+				{ status: 404 },
+			)) as unknown as typeof fetch;
+		const output = createOutput();
+
+		await expect(
+			runCli(["--json", "issue", "BTB-404"], output.context),
+		).rejects.toBeInstanceOf(TrackerApiError);
+
+		expect(JSON.parse(output.stdout()).error.code).toBe("NOT_FOUND");
+		expect(output.stderr()).toBe("");
+	});
+
+	test("maps configuration validation failures without exposing values", async () => {
+		delete Bun.env.YANDEX_TRACKER_TOKEN;
+		const output = createOutput();
+
+		await expect(
+			runCli(["issue", "BTB-1", "--json"], output.context),
+		).rejects.toThrow();
+
+		expect(JSON.parse(output.stdout())).toEqual({
+			schemaVersion: 1,
+			ok: false,
+			error: {
+				code: "CONFIG_ERROR",
+				message: "Tracker configuration is invalid",
+			},
+		});
+		expect(output.stderr()).toBe("");
+	});
+});
+
+describe("getCliExitCode", () => {
+	test("preserves Commander and CliError exit codes", () => {
+		expect(
+			getCliExitCode(new CommanderError(2, "commander.test", "invalid input")),
+		).toBe(2);
+		expect(getCliExitCode(new CliError("invalid input", 7))).toBe(7);
+	});
+
+	test("uses a nonzero fallback for API errors", () => {
+		expect(getCliExitCode(new TrackerApiError("failed", 500))).toBe(1);
+		expect(getCliExitCode(new Error("failed"))).toBe(1);
 	});
 });
 
