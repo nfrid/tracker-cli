@@ -81,6 +81,14 @@ export function parseCreateArgs(args: string[]): ParsedCreate {
 			else fields.push(value);
 			continue;
 		}
+		if (arg.startsWith("--tag=")) {
+			tags.push(arg.slice("--tag=".length));
+			continue;
+		}
+		if (arg.startsWith("--field=")) {
+			fields.push(arg.slice("--field=".length));
+			continue;
+		}
 
 		const option = readOption(arg);
 		if (option === undefined) {

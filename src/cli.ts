@@ -247,10 +247,10 @@ function createCommandArgs(
 		["sprint", options.sprint],
 	];
 	for (const [name, value] of values) {
-		if (value !== undefined) args.push(`--${name}`, value);
+		if (value !== undefined) args.push(`--${name}=${value}`);
 	}
-	for (const tag of options.tag ?? []) args.push("--tag", tag);
-	for (const field of options.field ?? []) args.push("--field", field);
+	for (const tag of options.tag ?? []) args.push(`--tag=${tag}`);
+	for (const field of options.field ?? []) args.push(`--field=${field}`);
 	if (options.dryRun) args.push("--dry-run");
 	if (options.json || globalOptions.json) args.push("--json");
 	return args;

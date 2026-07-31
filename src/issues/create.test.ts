@@ -130,6 +130,27 @@ describe("create issue", () => {
 		expect(calls).toBe(1);
 		expect(requestBody).toEqual({ summary: "S", queue: "Q" });
 	});
+
+	test("does not retry create after Retry-After responses", async () => {
+		for (const status of [429, 500]) {
+			let calls = 0;
+			globalThis.fetch = (async () => {
+				calls += 1;
+				if (calls === 1) {
+					return new Response("try again", {
+						status,
+						headers: { "Retry-After": "0" },
+					});
+				}
+				return Response.json({ key: "BTB-should-not-be-used" });
+			}) as unknown as typeof fetch;
+
+			await expect(
+				createIssue({ summary: "S", queue: "Q" }, { config, maxRetries: 5 }),
+			).rejects.toMatchObject({ status });
+			expect(calls).toBe(1);
+		}
+	});
 });
 
 describe("description files", () => {

@@ -126,6 +126,50 @@ describe("bin JSON and human error routing", () => {
 		expect(result.stderr).toContain("missing required argument 'issue-key'");
 	});
 
+	test("routes create argument errors and dry-runs as one document", async () => {
+		const invalid = await runBin(
+			[
+				"--json",
+				"create",
+				"--summary",
+				"S",
+				"--queue",
+				"Q",
+				"--field",
+				"x:=bad",
+			],
+			{
+				YANDEX_TRACKER_BASE_URL: "http://127.0.0.1:9/v2",
+				YANDEX_TRACKER_ORG_ID: "org-1",
+				YANDEX_TRACKER_TOKEN: "token",
+			},
+		);
+		expect(invalid.exitCode).not.toBe(0);
+		expect(invalid.stderr).toBe("");
+		expect(invalid.stdout.match(/"schemaVersion"/g)).toHaveLength(1);
+		expect(JSON.parse(invalid.stdout)).toMatchObject({
+			schemaVersion: 1,
+			ok: false,
+			error: { code: "INVALID_ARGUMENT" },
+		});
+
+		const dryRun = await runBin(
+			["create", "--summary", "S", "--queue", "Q", "--dry-run"],
+			{
+				YANDEX_TRACKER_BASE_URL: "http://127.0.0.1:9/v2",
+				YANDEX_TRACKER_ORG_ID: "org-1",
+				YANDEX_TRACKER_TOKEN: "token",
+			},
+		);
+		expect(dryRun.exitCode).toBe(0);
+		expect(dryRun.stderr).toBe("");
+		expect(JSON.parse(dryRun.stdout)).toEqual({
+			method: "POST",
+			path: "/issues",
+			body: { summary: "S", queue: "Q" },
+		});
+	});
+
 	test("routes search argument errors as one JSON document", async () => {
 		const result = await runBin(["--json", "search", "--fields", "all,key"], {
 			YANDEX_TRACKER_BASE_URL: "http://127.0.0.1:9/v2",
