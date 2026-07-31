@@ -88,6 +88,20 @@ describe("public API", () => {
 		expect(typeof api.deleteAttachment).toBe("function");
 	});
 
+	test("exports the Phase 14 checklist resource", () => {
+		expect(typeof api.buildListChecklistItemsRequest).toBe("function");
+		expect(typeof api.buildAddChecklistItemRequest).toBe("function");
+		expect(typeof api.buildEditChecklistItemRequest).toBe("function");
+		expect(typeof api.buildEditChecklistPlan).toBe("function");
+		expect(typeof api.buildDeleteChecklistItemRequest).toBe("function");
+		expect(typeof api.buildClearChecklistRequest).toBe("function");
+		expect(typeof api.listChecklistItems).toBe("function");
+		expect(typeof api.addChecklistItem).toBe("function");
+		expect(typeof api.editChecklistItem).toBe("function");
+		expect(typeof api.deleteChecklistItem).toBe("function");
+		expect(typeof api.clearChecklist).toBe("function");
+	});
+
 	test("exports the Phase 13 issue links resource", () => {
 		expect(typeof api.buildListIssueLinksRequest).toBe("function");
 		expect(typeof api.buildAddIssueLinkRequest).toBe("function");
