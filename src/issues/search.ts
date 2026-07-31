@@ -112,18 +112,20 @@ export async function searchIssues(
 	const controls = mergeRequestControls(options);
 	const results: JsonObject[] = [];
 	let page = 1;
+	let totalPages: number | undefined;
+	let totalCount: number | undefined;
 
 	while (results.length < limit) {
 		const perPage = Math.min(SEARCH_PAGE_SIZE, limit - results.length);
 		const built = buildSearchRequest({ ...effectiveInput, page, perPage });
-		let totalPages: number | undefined;
-		let totalCount: number | undefined;
 		const pageItems = await client.searchIssues(built.body, {
 			...controls,
 			query: built.query,
 			onResponse: composeObservers((response) => {
-				totalPages = readTotalPages(response.headers);
-				totalCount = readTotalCount(response.headers);
+				const nextTotalPages = readTotalPages(response.headers);
+				const nextTotalCount = readTotalCount(response.headers);
+				if (nextTotalPages !== undefined) totalPages = nextTotalPages;
+				if (nextTotalCount !== undefined) totalCount = nextTotalCount;
 			}, controls.onResponse),
 		});
 
@@ -194,7 +196,7 @@ function buildTql(input: SearchInput): string {
 			}
 			return `${item.field} ${item.direction.toUpperCase()}`;
 		});
-		clauses.push(`Sort By: ${sort.join(", ")}`);
+		clauses.push(`"Sort By": ${sort.join(", ")}`);
 	}
 
 	return clauses.join(" ");
@@ -265,6 +267,10 @@ function buildFields(fields: SearchFields | undefined): string | undefined {
 			throw invalidArgument("Fields contain an invalid value.");
 		return value;
 	});
+	if (normalized.includes("all")) {
+		if (normalized.length === 1) return undefined;
+		throw invalidArgument("Fields value 'all' must be used alone.");
+	}
 	return normalized.join(",");
 }
 

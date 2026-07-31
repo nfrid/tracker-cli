@@ -88,7 +88,7 @@ Environment:
 		.option("--assignee <value>", "assignee filter")
 		.option("--status <value>", "status filter")
 		.option("--sprint <value>", "sprint filter")
-		.option("--closed", "include resolved issues")
+		.option("--closed", "include resolved issues only")
 		.option("--sort <sort>", "sort fields, for example summary:asc")
 		.option("--fields <fields>", "comma-separated fields, or 'all'")
 		.option("--limit <n>", "maximum number of issues")

@@ -125,6 +125,22 @@ describe("bin JSON and human error routing", () => {
 		expect(result.stdout).toBe("");
 		expect(result.stderr).toContain("missing required argument 'issue-key'");
 	});
+
+	test("routes search argument errors as one JSON document", async () => {
+		const result = await runBin(["--json", "search", "--fields", "all,key"], {
+			YANDEX_TRACKER_BASE_URL: "http://127.0.0.1:9/v2",
+			YANDEX_TRACKER_ORG_ID: "org-1",
+			YANDEX_TRACKER_TOKEN: "token",
+		});
+		expect(result.exitCode).not.toBe(0);
+		expect(JSON.parse(result.stdout)).toMatchObject({
+			schemaVersion: 1,
+			ok: false,
+			error: { code: "INVALID_ARGUMENT" },
+		});
+		expect(result.stdout.match(/"schemaVersion"/g)).toHaveLength(1);
+		expect(result.stderr).toBe("");
+	});
 });
 
 async function runBin(

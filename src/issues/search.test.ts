@@ -10,6 +10,15 @@ import {
 } from "./search.ts";
 
 const originalFetch = globalThis.fetch;
+const searchEnvKeys = [
+	"YANDEX_TRACKER_BASE_URL",
+	"YANDEX_TRACKER_TOKEN",
+	"YANDEX_TRACKER_ORG_ID",
+	"YANDEX_TRACKER_QUEUE",
+] as const;
+const originalSearchEnv = Object.fromEntries(
+	searchEnvKeys.map((key) => [key, Bun.env[key]]),
+);
 
 const config: TrackerConfig = {
 	authType: "oauth",
@@ -21,8 +30,11 @@ const config: TrackerConfig = {
 
 afterEach(() => {
 	globalThis.fetch = originalFetch;
-	delete Bun.env.YANDEX_TRACKER_TOKEN;
-	delete Bun.env.YANDEX_TRACKER_ORG_ID;
+	for (const key of searchEnvKeys) {
+		const value = originalSearchEnv[key];
+		if (value === undefined) delete Bun.env[key];
+		else Bun.env[key] = value;
+	}
 });
 
 describe("search request builder", () => {
@@ -44,7 +56,7 @@ describe("search request builder", () => {
 			method: "POST",
 			path: "/issues/_search",
 			body: {
-				query: `Queue: "BTB" Assignee: "${escapedAssignee}" Status: "open" Sprint: "Sprint 1" Resolution: empty() Sort By: summary DESC, key.asc ASC`,
+				query: `Queue: "BTB" Assignee: "${escapedAssignee}" Status: "open" Sprint: "Sprint 1" Resolution: empty() "Sort By": summary DESC, key.asc ASC`,
 			},
 			query: { page: "1", perPage: "50", fields: "key,summary" },
 		});
@@ -72,6 +84,15 @@ describe("search request builder", () => {
 			buildSearchRequest({ queue: "BTB", closed: true, fields: "all" }).body
 				.query,
 		).toBe('Queue: "BTB" Resolution: notEmpty()');
+		expect(
+			buildSearchRequest({ queue: "BTB", fields: ["all"] }).query,
+		).not.toHaveProperty("fields");
+		expect(() =>
+			buildSearchRequest({ queue: "BTB", fields: ["all", "key"] }),
+		).toThrow(CliError);
+		expect(() =>
+			buildSearchRequest({ queue: "BTB", fields: ["key", " all "] }),
+		).toThrow(CliError);
 	});
 });
 
@@ -128,6 +149,54 @@ describe("search pagination", () => {
 			query: 'Queue: "BTB" Resolution: empty()',
 		});
 		expect(await requests[1]?.json()).toEqual({ query: "Queue: BTB" });
+	});
+
+	test("retains a first-page total-pages bound when later headers are absent", async () => {
+		let calls = 0;
+		const client: SearchClient = {
+			async searchIssues(_body, controls) {
+				calls += 1;
+				controls?.onResponse?.(
+					new Response(null, {
+						headers: calls === 1 ? { "X-Total-Pages": "2" } : {},
+					}),
+				);
+				return Array.from({ length: 50 }, (_, index) => ({
+					key: `BTB-${index}`,
+				}));
+			},
+			async countIssues() {
+				return 0;
+			},
+		};
+		expect(
+			await searchIssues({ queue: "BTB", limit: 150 }, { config, client }),
+		).toHaveLength(100);
+		expect(calls).toBe(2);
+	});
+
+	test("retains a first-page total-count bound when later headers are absent", async () => {
+		let calls = 0;
+		const client: SearchClient = {
+			async searchIssues(_body, controls) {
+				calls += 1;
+				controls?.onResponse?.(
+					new Response(null, {
+						headers: calls === 1 ? { "X-Total-Count": "100" } : {},
+					}),
+				);
+				return Array.from({ length: 50 }, (_, index) => ({
+					key: `BTB-${index}`,
+				}));
+			},
+			async countIssues() {
+				return 0;
+			},
+		};
+		expect(
+			await searchIssues({ queue: "BTB", limit: 150 }, { config, client }),
+		).toHaveLength(100);
+		expect(calls).toBe(2);
 	});
 
 	test("stops on a short page and honors total pages", async () => {

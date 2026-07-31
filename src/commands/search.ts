@@ -155,6 +155,9 @@ function parseFields(value: string): SearchFields {
 	if (fields.some((field) => field.length === 0)) {
 		throw new CliError("Fields must include at least one field name or 'all'.");
 	}
+	if (fields.includes("all")) {
+		throw new CliError("Fields value 'all' must be used alone.");
+	}
 	return fields;
 }
 
