@@ -26,6 +26,11 @@ import { createCommand } from "./commands/create.ts";
 import { issueCommand } from "./commands/issue.ts";
 import { linksCommand, registerLinksCommands } from "./commands/links.ts";
 import { searchCommand } from "./commands/search.ts";
+import {
+	registerSprintsCommands,
+	sprintsCommand,
+	validateSprintsCliArgs,
+} from "./commands/sprints.ts";
 import { statusCommand } from "./commands/status.ts";
 import { transitionsCommand } from "./commands/transitions.ts";
 import type { CommandContext, OutputPreferences } from "./commands/types.ts";
@@ -361,6 +366,12 @@ Environment:
 		{ includeConfig: false },
 	);
 
+	registerResourceCommand(program, {
+		name: sprintsCommand.name,
+		description: sprintsCommand.description,
+		register: (group) => registerSprintsCommands(group, context),
+	});
+
 	const config = program
 		.command(configCommand.name)
 		.description(configCommand.description);
@@ -562,6 +573,7 @@ export async function runCli(
 		if (!isHelpOrVersion(args)) {
 			validateAttachmentCliArgs(args);
 			validateChecklistCliArgs(args);
+			validateSprintsCliArgs(args);
 		}
 		const output = resolveOutputPreferences(args, context);
 		const resolvedContext: CommandContext = { ...context, output };
@@ -571,7 +583,7 @@ export async function runCli(
 			(isBareConfigInvocation(args) || !hasCommand(args))
 		) {
 			throw new CliError(
-				"A command is required (issue, attachments, checklist, comments, worklogs, links, create, update, transitions, status, search, or config operation)",
+				"A command is required (issue, attachments, checklist, comments, worklogs, links, sprints, create, update, transitions, status, search, or config operation)",
 				1,
 				"INVALID_ARGUMENT",
 			);
@@ -716,6 +728,7 @@ const CLI_COMMANDS = new Set([
 	"checklist",
 	"worklogs",
 	"links",
+	"sprints",
 ]);
 
 const CLI_OPTIONS_WITH_VALUES = new Set([

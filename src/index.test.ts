@@ -107,6 +107,19 @@ describe("public API", () => {
 		expect(typeof api.normalizeChecklistText).toBe("function");
 	});
 
+	test("exports the Phase 15 sprints resource", () => {
+		expect(typeof api.buildListBoardSprintsRequest).toBe("function");
+		expect(typeof api.buildGetSprintRequest).toBe("function");
+		expect(typeof api.buildReplaceIssueSprintsRequest).toBe("function");
+		expect(typeof api.buildClearIssueSprintsRequest).toBe("function");
+		expect(typeof api.listBoardSprints).toBe("function");
+		expect(typeof api.getSprint).toBe("function");
+		expect(typeof api.replaceIssueSprints).toBe("function");
+		expect(typeof api.clearIssueSprints).toBe("function");
+		expect(typeof api.createSprintClient).toBe("function");
+		expect(typeof api.TrackerSprintClient).toBe("function");
+	});
+
 	test("exports the Phase 13 issue links resource", () => {
 		expect(typeof api.buildListIssueLinksRequest).toBe("function");
 		expect(typeof api.buildAddIssueLinkRequest).toBe("function");

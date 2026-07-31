@@ -276,7 +276,7 @@ retry or reconcile when their workflow requires stronger coordination.
 
 ### Phase 15: Sprints
 
-Status: planned.
+Status: complete.
 
 Add board sprint list, sprint get, explicit issue sprint replacement, and
 confirmed clear. Reuse board configuration precedence, support multiple sprint
