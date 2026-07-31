@@ -25,6 +25,14 @@ export function normalizeOpaqueIdentifier(value: unknown): string {
 		);
 	}
 
+	// Keep opaque strings unchanged: only exact dot segments can make a URL
+	// constructor normalize a path to a parent directory.
+	if (value === "." || value === "..") {
+		throw new TrackerIdentifierError(
+			"Tracker identifier must not be a dot path segment",
+		);
+	}
+
 	if (hasControlCharacters(value)) {
 		throw new TrackerIdentifierError(
 			"Tracker identifier must not contain control characters",

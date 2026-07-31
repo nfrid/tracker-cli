@@ -151,7 +151,12 @@ export function buildTrackerUrl(
 					baseUrl.pathname,
 					requestedVersion,
 				);
-				return new URL(`${baseUrl.origin}${selectedBasePath}${path}`);
+				const pathSuffix =
+					path === "" ? "" : path.startsWith("/") ? path : `/${path}`;
+				const joinedPath = `${
+					selectedBasePath === "/" ? "" : selectedBasePath
+				}${pathSuffix}`;
+				return new URL(`${baseUrl.origin}${joinedPath}`);
 			})();
 
 	if (query instanceof URLSearchParams) {

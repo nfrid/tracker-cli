@@ -19,6 +19,8 @@ export type TrackerPaginationOptions = {
 export type TrackerLinkOptions = {
 	baseUrl: string | URL;
 	version?: TrackerApiVersion;
+	/** Actual URL of the collection response, when relative links need it. */
+	currentUrl?: string | URL;
 };
 
 /** The first next link with rel=next in an RFC 8288-style Link header. */
@@ -30,9 +32,12 @@ export function parseLinkHeader(value: string): string | undefined {
 		}
 
 		const parameters = match[2] ?? "";
-		const rel = /(?:^|;)\s*rel\s*=\s*(?:"([^"]*)"|([^;\s]+))/i.exec(parameters);
+		const rel = /(?:^|;)\s*rel\s*=\s*(?:"((?:\\.|[^"\\])*)"|([^;\s]+))/i.exec(
+			parameters,
+		);
 		if (rel === null) continue;
-		const relations = (rel[1] ?? rel[2] ?? "")
+		const relationValue = (rel[1] ?? rel[2] ?? "").replace(/\\(.)/g, "$1");
+		const relations = relationValue
 			.split(/\s+/)
 			.map((item) => item.toLowerCase());
 		if (relations.includes("next")) return match[1];
@@ -64,32 +69,52 @@ export function parseNextLink(
 
 	let base: URL;
 	try {
+		validateRawReferencePath(
+			options.baseUrl instanceof URL ? options.baseUrl.href : options.baseUrl,
+		);
 		base = new URL(options.baseUrl);
-	} catch {
+	} catch (error) {
+		if (error instanceof TrackerPaginationError) throw error;
 		throw new TrackerPaginationError("Tracker pagination base URL is invalid");
 	}
 
 	const root = trackerVersionRoot(base, version ?? options.version);
+	validateEncodedPath(root);
+	const currentUrl =
+		options.currentUrl === undefined
+			? undefined
+			: validateTrackerUrl(options.currentUrl, base, root);
+
+	try {
+		validateRawReferencePath(target);
+	} catch (error) {
+		if (error instanceof TrackerPaginationError) throw error;
+		throw new TrackerPaginationError("Malformed Tracker next link");
+	}
+
+	const isAbsoluteReference =
+		/^[A-Za-z][A-Za-z0-9+.-]*:/.test(target) || target.startsWith("//");
+	if (
+		currentUrl === undefined &&
+		!isAbsoluteReference &&
+		!target.startsWith("/")
+	) {
+		throw new TrackerPaginationError(
+			"A current response URL is required for a relative Tracker next link",
+		);
+	}
+
 	let resolved: URL;
 	try {
-		resolved = new URL(target, `${base.origin}${root}/`);
+		resolved = new URL(
+			target,
+			currentUrl ?? `${base.origin}${root === "/" ? "/" : `${root}/`}`,
+		);
 	} catch {
 		throw new TrackerPaginationError("Malformed Tracker next link");
 	}
 
-	if (
-		(resolved.protocol !== "http:" && resolved.protocol !== "https:") ||
-		resolved.origin !== base.origin ||
-		resolved.username !== "" ||
-		resolved.password !== "" ||
-		!isPathWithinRoot(resolved.pathname, root)
-	) {
-		throw new TrackerPaginationError(
-			"Tracker next link is outside the configured Tracker path",
-		);
-	}
-
-	return resolved;
+	return validateTrackerUrl(resolved, base, root);
 }
 
 /** Strictly parse a next relation from a Link header. */
@@ -196,10 +221,15 @@ export async function paginateCursor<T>(
 export type LinkPage<T> = {
 	items: readonly T[];
 	next?: string | URL | null;
+	/** Actual response URL used to resolve this page's next link. */
+	url?: string | URL;
 };
 
 export type LinkPageRequest = {
+	/** Validated next URL for this request, omitted for the first page. */
 	next?: URL;
+	/** Actual URL of the current response/request, when known. */
+	currentUrl?: URL;
 	page: number;
 	limit: number;
 };
@@ -221,6 +251,24 @@ export async function paginateLinks<T>(
 
 	const items: T[] = [];
 	let next: URL | undefined;
+	let currentUrl: URL | undefined;
+	if (options.currentUrl !== undefined) {
+		let base: URL;
+		try {
+			validateRawReferencePath(
+				options.baseUrl instanceof URL ? options.baseUrl.href : options.baseUrl,
+			);
+			base = new URL(options.baseUrl);
+		} catch (error) {
+			if (error instanceof TrackerPaginationError) throw error;
+			throw new TrackerPaginationError(
+				"Tracker pagination base URL is invalid",
+			);
+		}
+		const root = trackerVersionRoot(base, options.version);
+		validateEncodedPath(root);
+		currentUrl = validateTrackerUrl(options.currentUrl, base, root);
+	}
 	const seenLinks = new Set<string>();
 
 	for (let page = 0; page < settings.safetyCap; page += 1) {
@@ -230,17 +278,33 @@ export async function paginateLinks<T>(
 				: Math.min(settings.pageSize, settings.limit - items.length);
 		if (remaining <= 0) break;
 
-		const result = await loadPage({ next, page, limit: remaining });
+		const result = await loadPage({
+			next,
+			currentUrl,
+			page,
+			limit: remaining,
+		});
 		if (!Array.isArray(result.items)) {
 			throw new TrackerPaginationError(
 				"Tracker pagination items must be an array",
 			);
 		}
 		items.push(...result.items.slice(0, remaining));
+		const responseUrl =
+			result.url === undefined
+				? currentUrl
+				: (() => {
+						const base = new URL(options.baseUrl);
+						const root = trackerVersionRoot(base, options.version);
+						return validateTrackerUrl(result.url as string | URL, base, root);
+					})();
 		if (settings.limit !== undefined && items.length >= settings.limit) break;
 		if (result.next === null || result.next === undefined) break;
 
-		const resolved = parseNextLink(result.next, options);
+		const resolved = parseNextLink(result.next, {
+			...options,
+			currentUrl: responseUrl,
+		});
 		if (resolved === undefined) break;
 		if (seenLinks.has(resolved.href)) {
 			throw new TrackerPaginationError(
@@ -249,6 +313,7 @@ export async function paginateLinks<T>(
 		}
 		seenLinks.add(resolved.href);
 		next = resolved;
+		currentUrl = resolved;
 	}
 
 	return items;
@@ -325,20 +390,147 @@ function isPathWithinRoot(pathname: string, root: string): boolean {
 	return pathname === root || pathname.startsWith(`${root}/`);
 }
 
+function validateTrackerUrl(value: string | URL, base: URL, root: string): URL {
+	const raw = value instanceof URL ? value.href : value;
+	try {
+		validateRawReferencePath(raw);
+	} catch (error) {
+		if (error instanceof TrackerPaginationError) throw error;
+		throw new TrackerPaginationError("Malformed Tracker response URL");
+	}
+
+	let candidate: URL;
+	try {
+		candidate = new URL(value);
+	} catch {
+		throw new TrackerPaginationError("Malformed Tracker response URL");
+	}
+	if (
+		(candidate.protocol !== "http:" && candidate.protocol !== "https:") ||
+		candidate.origin !== base.origin ||
+		candidate.username !== "" ||
+		candidate.password !== "" ||
+		!isPathWithinRoot(candidate.pathname, root)
+	) {
+		throw new TrackerPaginationError(
+			"Tracker response URL is outside the configured Tracker path",
+		);
+	}
+	return candidate;
+}
+
+function validateRawReferencePath(reference: string): void {
+	validateEncodedPath(extractRawPath(reference));
+}
+
+function validateEncodedPath(path: string): void {
+	for (let index = 0; index < path.length; index += 1) {
+		if (path[index] !== "%") continue;
+		if (!isHexDigit(path[index + 1]) || !isHexDigit(path[index + 2])) {
+			throw new TrackerPaginationError("Malformed percent encoding in path");
+		}
+		index += 2;
+	}
+
+	for (const segment of path.split("/")) {
+		let decoded: string;
+		try {
+			decoded = decodeURIComponent(segment);
+		} catch {
+			throw new TrackerPaginationError("Malformed percent encoding in path");
+		}
+		if (
+			decoded === "." ||
+			decoded === ".." ||
+			decoded.includes("/") ||
+			decoded.includes("\\")
+		) {
+			throw new TrackerPaginationError(
+				"Tracker path contains an unsafe encoded segment",
+			);
+		}
+	}
+}
+
+function extractRawPath(reference: string): string {
+	let pathStart = 0;
+	const hierarchicalScheme = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.exec(reference);
+	if (hierarchicalScheme) {
+		pathStart = hierarchicalScheme[0].length;
+	} else if (reference.startsWith("//")) {
+		pathStart = 2;
+	}
+
+	if (pathStart > 0) {
+		const authorityEnd = findFirst(reference, pathStart, ["/", "?", "#"]);
+		pathStart = authorityEnd === -1 ? reference.length : authorityEnd;
+	}
+	const pathEnd = findFirst(reference, pathStart, ["?", "#"]);
+	return reference.slice(
+		pathStart,
+		pathEnd === -1 ? reference.length : pathEnd,
+	);
+}
+
+function findFirst(value: string, start: number, characters: string[]): number {
+	for (let index = start; index < value.length; index += 1) {
+		if (characters.includes(value[index] ?? "")) return index;
+	}
+	return -1;
+}
+
+function isHexDigit(value: string | undefined): boolean {
+	return value !== undefined && /^[0-9a-f]$/i.test(value);
+}
+
 function splitLinkHeader(value: string): string[] {
 	const members: string[] = [];
 	let start = 0;
+	let inAngle = false;
 	let inQuotes = false;
+	let escaped = false;
+
 	for (let index = 0; index < value.length; index += 1) {
 		const character = value[index];
-		if (character === '"') inQuotes = !inQuotes;
-		if (character === "," && !inQuotes) {
+		if (escaped) {
+			escaped = false;
+			continue;
+		}
+		if (inQuotes && character === "\\") {
+			escaped = true;
+			continue;
+		}
+		if (inQuotes) {
+			if (character === '"') inQuotes = false;
+			continue;
+		}
+		if (inAngle) {
+			if (character === "<") {
+				throw new TrackerPaginationError("Malformed Tracker Link header");
+			}
+			if (character === ">") inAngle = false;
+			continue;
+		}
+		if (character === "<") {
+			inAngle = true;
+			continue;
+		}
+		if (character === ">") {
+			throw new TrackerPaginationError("Malformed Tracker Link header");
+		}
+		if (character === '"') {
+			inQuotes = true;
+			continue;
+		}
+		if (character === ",") {
 			members.push(value.slice(start, index));
 			start = index + 1;
 		}
 	}
-	if (inQuotes)
+
+	if (inAngle || inQuotes || escaped) {
 		throw new TrackerPaginationError("Malformed Tracker Link header");
+	}
 	members.push(value.slice(start));
 	return members.filter((member) => member.trim() !== "");
 }

@@ -115,6 +115,14 @@ describe("Tracker request layer", () => {
 			...config,
 			baseUrl: "https://tracker.example/proxy/v2/",
 		};
+		const rootConfig = { ...config, baseUrl: "https://tracker.example/" };
+
+		expect(buildTrackerUrl(rootConfig, "/issues").href).toBe(
+			"https://tracker.example/issues",
+		);
+		expect(buildTrackerUrl(rootConfig, "/issues", {}, "v3").href).toBe(
+			"https://tracker.example/v3/issues",
+		);
 
 		expect(buildTrackerUrl(config, "/issues", {}, "v3").href).toBe(
 			"https://tracker.example/v3/issues",
