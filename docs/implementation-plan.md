@@ -58,6 +58,8 @@ Acceptance criteria:
 
 ### Phase 2: Output and error contract
 
+Status: complete.
+
 Add a versioned JSON envelope:
 
 ```json

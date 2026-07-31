@@ -1,0 +1,83 @@
+import { describe, expect, test } from "bun:test";
+
+type CliProcessResult = {
+	exitCode: number;
+	stdout: string;
+	stderr: string;
+};
+
+const binPath = new URL("./bin.ts", import.meta.url).pathname;
+
+describe("bin JSON and human error routing", () => {
+	test("writes one JSON argument error and no human stderr", async () => {
+		const result = await runBin(["--json", "issue"]);
+		const document = parseJsonDocument(result.stdout);
+
+		expect(result.exitCode).not.toBe(0);
+		expect(document).toMatchObject({
+			schemaVersion: 1,
+			ok: false,
+			error: { code: "INVALID_ARGUMENT" },
+		});
+		expect(result.stdout.match(/"schemaVersion"/g)).toHaveLength(1);
+		expect(result.stderr).toBe("");
+	});
+
+	test("writes one JSON config error without contacting the API", async () => {
+		const result = await runBin(["--json", "issue", "BTB-1"], {
+			YANDEX_TRACKER_BASE_URL: "http://127.0.0.1:9/v2",
+			YANDEX_TRACKER_ORG_ID: "org-1",
+			YANDEX_TRACKER_TOKEN: "",
+			YANDEX_TRACKER_TOKEN_TYPE: "oauth",
+		});
+		const document = parseJsonDocument(result.stdout);
+
+		expect(result.exitCode).not.toBe(0);
+		expect(document).toEqual({
+			schemaVersion: 1,
+			ok: false,
+			error: {
+				code: "CONFIG_ERROR",
+				message: "Tracker configuration is invalid",
+			},
+		});
+		expect(result.stdout.match(/"schemaVersion"/g)).toHaveLength(1);
+		expect(result.stderr).toBe("");
+	});
+
+	test("keeps human argument errors on stderr", async () => {
+		const result = await runBin(["issue"]);
+
+		expect(result.exitCode).not.toBe(0);
+		expect(result.stdout).toBe("");
+		expect(result.stderr).toContain("missing required argument 'issue-key'");
+	});
+});
+
+async function runBin(
+	args: string[],
+	environment: Record<string, string> = {},
+): Promise<CliProcessResult> {
+	const processHandle = Bun.spawn([process.execPath, binPath, ...args], {
+		env: { ...Bun.env, ...environment },
+		stderr: "pipe",
+		stdout: "pipe",
+	});
+	const [stdout, stderr, exitCode] = await Promise.all([
+		new Response(processHandle.stdout).text(),
+		new Response(processHandle.stderr).text(),
+		processHandle.exited,
+	]);
+
+	return { exitCode, stdout, stderr };
+}
+
+function parseJsonDocument(stdout: string): Record<string, unknown> {
+	const document: unknown = JSON.parse(stdout);
+
+	if (!document || typeof document !== "object" || Array.isArray(document)) {
+		throw new Error("CLI output was not a JSON object");
+	}
+
+	return document as Record<string, unknown>;
+}

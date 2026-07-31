@@ -32,6 +32,18 @@ bun link # one time only
 tracker-cli --help
 ```
 
+Use `--json` before or after a command to receive a versioned envelope:
+
+```bash
+tracker-cli --json issue BTB-123
+tracker-cli issue BTB-123 --json --raw
+tracker-cli attachments BTB-123 --json
+```
+
+Success responses have the shape `{ "schemaVersion": 1, "ok": true, "data": ... }`;
+expected failures use `{ "schemaVersion": 1, "ok": false, "error": { "code", "message" } }`.
+Without `--json`, existing issue and attachment output remains unchanged.
+
 ## Configuration
 
 Create `.env` from `.env.example` and provide Yandex Tracker credentials:
@@ -66,6 +78,9 @@ const formatted = formatIssue(issue);
 `getIssue` returns filtered Tracker JSON. `formatIssue` applies the CLI's
 human-oriented shaping. `downloadIssueAttachments` mirrors `attachments`. The
 CLI bin remains available for direct and agent workflows.
+
+The output helpers and stable JSON error codes are also exported for callers
+that need to consume the same contract in-process.
 
 ## Implementation roadmap
 

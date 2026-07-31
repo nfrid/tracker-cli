@@ -1,5 +1,5 @@
 import { Command as CommanderCommand, CommanderError, Option } from "commander";
-
+import { writeCliJsonError } from "./cli/errors.ts";
 import { attachmentsCommand } from "./commands/attachments.ts";
 import { issueCommand } from "./commands/issue.ts";
 import type { CommandContext } from "./commands/types.ts";
@@ -30,6 +30,7 @@ function createProgram(context: CommandContext): CommanderCommand {
 		new Option("--color", "force colored output").conflicts("noColor"),
 	);
 	program.addOption(new Option("--no-color", "disable colored output"));
+	program.addOption(new Option("--json", "write versioned JSON envelopes"));
 
 	program.addHelpText(
 		"after",
@@ -51,14 +52,20 @@ Environment:
 			"summary,description,comments,mergeRequests",
 		)
 		.option("--raw", "skip output formatting")
+		.option("--json", "write a versioned JSON envelope")
 		.action(
-			async (issueKey: string, options: { fields: string; raw?: boolean }) => {
+			async (
+				issueKey: string,
+				options: { fields: string; raw?: boolean; json?: boolean },
+			) => {
+				const json = options.json || program.opts().json === true;
 				await issueCommand.run(
 					[
 						issueKey,
 						"--fields",
 						options.fields,
 						...(options.raw ? ["--raw"] : []),
+						...(json ? ["--json"] : []),
 					],
 					context,
 				);
@@ -72,12 +79,20 @@ Environment:
 			"--dir <path>",
 			"directory to write files into; defaults to a temp dir",
 		)
-		.action(async (issueKey: string, options: { dir?: string }) => {
-			await attachmentsCommand.run(
-				[issueKey, ...(options.dir ? ["--dir", options.dir] : [])],
-				context,
-			);
-		});
+		.option("--json", "write a versioned JSON envelope")
+		.action(
+			async (issueKey: string, options: { dir?: string; json?: boolean }) => {
+				const json = options.json || program.opts().json === true;
+				await attachmentsCommand.run(
+					[
+						issueKey,
+						...(options.dir ? ["--dir", options.dir] : []),
+						...(json ? ["--json"] : []),
+					],
+					context,
+				);
+			},
+		);
 
 	return program;
 }
@@ -100,8 +115,16 @@ export async function runCli(
 			return;
 		}
 
+		if (isJsonMode(args)) {
+			writeCliJsonError(context, error);
+		}
+
 		throw error;
 	}
+}
+
+export function isJsonMode(args: string[]): boolean {
+	return args.some((arg) => arg === "--json");
 }
 
 export function formatCliError(error: unknown): string {

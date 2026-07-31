@@ -1,4 +1,5 @@
 import { downloadIssueAttachments } from "../attachments/download.ts";
+import { writeCommandOutput } from "../cli/output.ts";
 import { CliError } from "../errors.ts";
 import type { Command } from "./types.ts";
 
@@ -6,38 +7,38 @@ export const attachmentsCommand: Command = {
 	name: "attachments",
 	description:
 		"Download issue description/comment attachments to a temp directory.",
-	usage: "tracker-cli attachments <issue-key> [--dir <path>]",
+	usage: "tracker-cli attachments <issue-key> [--dir <path>] [--json]",
 	async run(args, context) {
-		const { issueKey, dir } = parseAttachmentsArgs(args);
+		const { issueKey, dir, json } = parseAttachmentsArgs(args);
 		const result = await downloadIssueAttachments(issueKey, { dir });
 
-		if (!result) {
+		if (!result && !json) {
 			context.stdout.write("No attachment links found.\n");
 			return;
 		}
 
-		context.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+		writeCommandOutput(context, result, json);
 	},
 };
 
 function parseAttachmentsArgs(args: string[]): {
 	issueKey: string;
 	dir?: string;
+	json: boolean;
 } {
-	const issueKey = args[0];
-
-	if (!issueKey) {
-		throw new CliError(`Missing issue key. Usage: ${attachmentsCommand.usage}`);
-	}
-
+	let issueKey: string | undefined;
 	let dir: string | undefined;
-	const remainingArgs = args.slice(1);
+	let json = false;
 
-	for (let index = 0; index < remainingArgs.length; index += 1) {
-		const arg = remainingArgs[index];
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+
+		if (arg === undefined) {
+			break;
+		}
 
 		if (arg === "--dir") {
-			const value = remainingArgs[index + 1];
+			const value = args[index + 1];
 
 			if (!value) {
 				throw new CliError(
@@ -50,8 +51,18 @@ function parseAttachmentsArgs(args: string[]): {
 			continue;
 		}
 
-		if (arg?.startsWith("--dir=")) {
+		if (arg.startsWith("--dir=")) {
 			dir = arg.slice("--dir=".length);
+			continue;
+		}
+
+		if (arg === "--json") {
+			json = true;
+			continue;
+		}
+
+		if (issueKey === undefined) {
+			issueKey = arg;
 			continue;
 		}
 
@@ -60,5 +71,9 @@ function parseAttachmentsArgs(args: string[]): {
 		);
 	}
 
-	return { issueKey, dir };
+	if (!issueKey) {
+		throw new CliError(`Missing issue key. Usage: ${attachmentsCommand.usage}`);
+	}
+
+	return { issueKey, dir, json };
 }
