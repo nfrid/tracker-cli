@@ -6,6 +6,7 @@ import {
 	TrackerClient,
 	type TrackerRequestControls,
 } from "../tracker/client.ts";
+import { isValidTrackerHeaders } from "../tracker/request.ts";
 import type { JsonObject, JsonValue } from "../tracker/schemas.ts";
 
 export type CreateInput = {
@@ -129,10 +130,10 @@ export function buildCreateRequest(
 	input: CreateInput = {},
 	options: CreateRequestOptions = {},
 ): BuiltCreateRequest {
-	if (!isRecord(input)) {
+	if (!isPlainRecord(input)) {
 		throw invalidArgument("Create input must be an object.");
 	}
-	if (!isRecord(options)) {
+	if (!isPlainRecord(options)) {
 		throw invalidArgument("Create request options must be an object.");
 	}
 
@@ -158,8 +159,8 @@ export function buildCreateRequest(
 
 	if (
 		!hasGenericQueue &&
-		input.queue === undefined &&
-		options.defaultQueue !== undefined
+		!hasDefinedOwnProperty(input, "queue") &&
+		hasDefinedOwnProperty(options, "defaultQueue")
 	) {
 		defineJsonProperty(
 			body,
@@ -198,16 +199,27 @@ export async function createIssue(
 	input: CreateInput = {},
 	options: CreateOptions = {},
 ): Promise<JsonObject> {
-	if (!isRecord(input)) {
+	if (!isPlainRecord(input)) {
 		throw invalidArgument("Create input must be an object.");
 	}
-	if (!isRecord(options)) {
+	if (!isPlainRecord(options)) {
 		throw invalidArgument("Create options must be an object.");
 	}
+	validateCreateOptions(options);
 
 	const config = resolveCreateConfig(input, options);
-	const built = buildCreateRequest(input, { defaultQueue: config?.queue });
-	const client = options.client ?? new TrackerClient(config as TrackerConfig);
+	const built = buildCreateRequest(input, {
+		defaultQueue:
+			config && hasDefinedOwnProperty(config, "queue")
+				? config.queue
+				: undefined,
+	});
+	const client = hasDefinedOwnProperty(options, "client")
+		? options.client
+		: new TrackerClient(config as TrackerConfig);
+	if (client === undefined) {
+		throw invalidArgument("Create client must implement createIssue.");
+	}
 	return client.createIssue(built.body, mergeRequestControls(options));
 }
 
@@ -227,11 +239,17 @@ export function readDescriptionFile(path: string): string {
 }
 
 function parseInputFields(input: Record<string, unknown>): JsonObject {
-	const expressions = input.fields ?? input.genericFields;
-	if (expressions === undefined) return {};
-	if (input.fields !== undefined && input.genericFields !== undefined) {
+	const hasFields = hasDefinedOwnProperty(input, "fields");
+	const hasGenericFields = hasDefinedOwnProperty(input, "genericFields");
+	if (hasFields && hasGenericFields) {
 		throw invalidArgument("Generic fields may be supplied only once.");
 	}
+	const expressions = hasFields
+		? input.fields
+		: hasGenericFields
+			? input.genericFields
+			: undefined;
+	if (expressions === undefined) return {};
 	if (Array.isArray(expressions)) return parseGenericFields(expressions);
 	throw invalidArgument("Generic fields must be an array.");
 }
@@ -242,7 +260,7 @@ function applyTypedField(
 	field: TypedField,
 	normalize: (value: unknown) => JsonValue,
 ): void {
-	if (input[field] === undefined) return;
+	if (!hasDefinedOwnProperty(input, field)) return;
 	defineJsonProperty(body, field, normalize(input[field]));
 }
 
@@ -282,15 +300,69 @@ function resolveCreateConfig(
 	input: CreateInput,
 	options: CreateOptions,
 ): TrackerConfig | undefined {
-	if (options.config !== undefined) return options.config;
-	if (options.client !== undefined && hasExplicitQueue(input)) return undefined;
+	if (hasDefinedOwnProperty(options, "config")) {
+		return sanitizeCreateConfig(options.config);
+	}
+	if (hasDefinedOwnProperty(options, "client") && hasExplicitQueue(input)) {
+		return undefined;
+	}
 	return getTrackerConfig();
 }
 
+function sanitizeCreateConfig(value: unknown): TrackerConfig {
+	if (!isPlainRecord(value)) {
+		throw invalidArgument("Tracker config is invalid.");
+	}
+	for (const field of ["baseUrl", "token", "authType"] as const) {
+		if (!hasDefinedOwnProperty(value, field)) {
+			throw invalidArgument("Tracker config is invalid.");
+		}
+	}
+	if (
+		typeof value.baseUrl !== "string" ||
+		typeof value.token !== "string" ||
+		(value.authType !== "oauth" && value.authType !== "iam")
+	) {
+		throw invalidArgument("Tracker config is invalid.");
+	}
+	const config: TrackerConfig = {
+		baseUrl: value.baseUrl,
+		token: value.token,
+		authType: value.authType,
+		orgId: hasDefinedOwnProperty(value, "orgId")
+			? (value.orgId as string)
+			: undefined,
+		cloudOrgId: hasDefinedOwnProperty(value, "cloudOrgId")
+			? (value.cloudOrgId as string)
+			: undefined,
+		queue: hasDefinedOwnProperty(value, "queue")
+			? (value.queue as string)
+			: undefined,
+	};
+	for (const field of ["orgId", "cloudOrgId", "queue"] as const) {
+		if (config[field] !== undefined && typeof config[field] !== "string") {
+			throw invalidArgument("Tracker config is invalid.");
+		}
+	}
+	return config;
+}
+
 function hasExplicitQueue(input: CreateInput): boolean {
-	if (input.queue !== undefined) return true;
-	const expressions = input.fields ?? input.genericFields;
-	if (!Array.isArray(expressions)) return false;
+	if (hasDefinedOwnProperty(input, "queue")) return true;
+	const hasFields = hasDefinedOwnProperty(input, "fields");
+	const hasGenericFields = hasDefinedOwnProperty(input, "genericFields");
+	if (hasFields && hasGenericFields) {
+		throw invalidArgument("Generic fields may be supplied only once.");
+	}
+	const expressions = hasFields
+		? input.fields
+		: hasGenericFields
+			? input.genericFields
+			: undefined;
+	if (expressions === undefined) return false;
+	if (!Array.isArray(expressions)) {
+		throw invalidArgument("Generic fields must be an array.");
+	}
 	return expressions.some(
 		(expression) =>
 			typeof expression === "string" &&
@@ -299,14 +371,63 @@ function hasExplicitQueue(input: CreateInput): boolean {
 }
 
 function mergeRequestControls(options: CreateOptions): TrackerRequestControls {
-	const {
-		config: _config,
-		client: _client,
-		request,
-		controls,
-		...direct
-	} = options;
-	return { ...controls, ...request, ...direct };
+	const result: TrackerRequestControls = {};
+	copyRequestControls(
+		result,
+		hasDefinedOwnProperty(options, "controls") ? options.controls : undefined,
+	);
+	copyRequestControls(
+		result,
+		hasDefinedOwnProperty(options, "request") ? options.request : undefined,
+	);
+	copyRequestControls(result, options);
+	return result;
+}
+
+function validateCreateOptions(options: Record<string, unknown>): void {
+	for (const name of ["request", "controls"] as const) {
+		if (!hasDefinedOwnProperty(options, name)) continue;
+		const controls = options[name];
+		if (!isPlainRecord(controls)) {
+			throw invalidArgument(`Create ${name} must be an object.`);
+		}
+		validateRequestControls(controls);
+	}
+	validateRequestControls(options);
+	if (
+		hasDefinedOwnProperty(options, "client") &&
+		(!isObjectLike(options.client) ||
+			typeof options.client.createIssue !== "function")
+	) {
+		throw invalidArgument("Create client must implement createIssue.");
+	}
+}
+
+function validateRequestControls(value: Record<string, unknown>): void {
+	if (
+		hasDefinedOwnProperty(value, "headers") &&
+		!isValidTrackerHeaders(value.headers)
+	) {
+		throw invalidArgument("Create request headers are invalid.");
+	}
+}
+
+function copyRequestControls(
+	result: TrackerRequestControls,
+	controls: Record<string, unknown> | undefined,
+): void {
+	if (!controls) return;
+	for (const name of [
+		"headers",
+		"timeoutMs",
+		"signal",
+		"maxRetries",
+		"maxRetryDelayMs",
+	] as const) {
+		if (hasDefinedOwnProperty(controls, name)) {
+			result[name] = controls[name] as never;
+		}
+	}
 }
 
 function isValidKey(key: string): boolean {
@@ -368,8 +489,27 @@ function defineJsonProperty(
 	});
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+	try {
+		if (typeof value !== "object" || value === null || Array.isArray(value)) {
+			return false;
+		}
+		const prototype = Object.getPrototypeOf(value);
+		return prototype === Object.prototype || prototype === null;
+	} catch {
+		return false;
+	}
+}
+
+function isObjectLike(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null;
+}
+
+function hasDefinedOwnProperty(
+	input: Record<string, unknown>,
+	field: string,
+): boolean {
+	return Object.hasOwn(input, field) && input[field] !== undefined;
 }
 
 function invalidArgument(message: string): CliError {

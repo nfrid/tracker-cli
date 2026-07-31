@@ -111,6 +111,17 @@ describe("update request builder", () => {
 		}
 	});
 
+	test("rejects inherited mutation fields while preserving null-prototype inputs", () => {
+		const inherited = Object.create({ unset: ["assignee"], clearTags: true });
+		expect(() => buildUpdateRequest("BTB-1", inherited)).toThrow(CliError);
+
+		const safe = Object.create(null) as Record<string, unknown>;
+		safe.summary = "S";
+		expect(buildUpdateRequest("BTB-1", safe as never).body).toEqual({
+			summary: "S",
+		});
+	});
+
 	test("validates keys and preserves the input object", () => {
 		const input = { summary: "S", fields: ["x=1"] };
 		const snapshot = structuredClone(input);
@@ -188,6 +199,76 @@ describe("update issue", () => {
 		);
 		controller.abort();
 		await expect(pending).rejects.toMatchObject({ code: "ABORTED" });
+	});
+
+	test("rejects inherited options and invalid headers without calling a client", async () => {
+		let calls = 0;
+		class Client {
+			async updateIssue() {
+				calls += 1;
+				return { key: "BTB-1" };
+			}
+		}
+		const client = new Client();
+		const inheritedOptions = Object.create({
+			client,
+			config,
+			request: { maxRetries: 5 },
+			controls: { timeoutMs: 1 },
+			maxRetries: 5,
+		});
+		await expect(
+			updateIssue("BTB-1", { summary: "S" }, inheritedOptions),
+		).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+
+		const ownNested = {
+			client,
+			request: Object.create({ maxRetries: 5 }),
+		};
+		await expect(
+			updateIssue("BTB-1", { summary: "S" }, ownNested as never),
+		).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+
+		for (const headers of [
+			{ Accept: 1 },
+			{ Accept: null },
+			{ Accept: {} },
+			{ "Bad\nName": "value" },
+			{ Accept: "value\r" },
+			[["Accept", 1]],
+			[["Accept"]],
+			[["Accept", "json", "extra"]],
+			[["Bad\nName", "value"]],
+			[["Accept", "value\r"]],
+		]) {
+			await expect(
+				updateIssue(
+					"BTB-1",
+					{ summary: "S" },
+					{
+						client,
+						headers: headers as never,
+					},
+				),
+			).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+		}
+		for (const headers of [
+			{ Accept: "json" },
+			[["Accept", "json"]],
+			new Headers({ Accept: "json" }),
+		]) {
+			await expect(
+				updateIssue(
+					"BTB-1",
+					{ summary: "S" },
+					{
+						client,
+						headers: headers as never,
+					},
+				),
+			).resolves.toEqual({ key: "BTB-1" });
+		}
+		expect(calls).toBe(3);
 	});
 
 	test("rejects malformed configs before making a request", async () => {

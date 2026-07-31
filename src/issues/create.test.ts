@@ -83,6 +83,33 @@ describe("create request builder", () => {
 		});
 	});
 
+	test("rejects inherited and null input fields without pollution", () => {
+		const inherited = Object.create({
+			summary: "inherited",
+			queue: "Q",
+			fields: ["custom=inherited"],
+		});
+		expect(() => buildCreateRequest(inherited)).toThrow(CliError);
+		expect(() =>
+			buildCreateRequest({ summary: "S", queue: "Q", fields: null as never }),
+		).toThrow(CliError);
+		expect(() =>
+			buildCreateRequest({
+				summary: "S",
+				queue: "Q",
+				genericFields: null as never,
+			}),
+		).toThrow(CliError);
+
+		const safe = Object.create(null) as Record<string, unknown>;
+		safe.summary = "S";
+		safe.queue = "Q";
+		expect(buildCreateRequest(safe as never).body).toEqual({
+			summary: "S",
+			queue: "Q",
+		});
+	});
+
 	test("requires valid summary and queue after merging", () => {
 		expect(() => buildCreateRequest({ queue: "Q" })).toThrow("summary");
 		expect(() => buildCreateRequest({ summary: "S" })).toThrow("queue");
@@ -150,6 +177,64 @@ describe("create issue", () => {
 			).rejects.toMatchObject({ status });
 			expect(calls).toBe(1);
 		}
+	});
+
+	test("rejects invalid header syntax and accepts valid headers", async () => {
+		let calls = 0;
+		class Client {
+			async createIssue() {
+				calls += 1;
+				return { key: "BTB-1" };
+			}
+		}
+		const client = new Client();
+		const inheritedOptions = Object.create({ client, config, maxRetries: 5 });
+		await expect(
+			createIssue({ summary: "S", queue: "Q" }, inheritedOptions),
+		).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+
+		for (const input of [
+			{ summary: "S", fields: null },
+			{ summary: "S", genericFields: null },
+		]) {
+			await expect(
+				createIssue(input as never, { client }),
+			).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+		}
+		for (const headers of [
+			{ Accept: 1 },
+			{ Accept: null },
+			{ Accept: {} },
+			{ "Bad\nName": "value" },
+			{ Accept: "value\r" },
+			[["Accept", 1]],
+			[["Accept"]],
+			[["Bad\nName", "value"]],
+			[["Accept", "value\r"]],
+		]) {
+			await expect(
+				createIssue(
+					{ summary: "S", queue: "Q" },
+					{
+						client,
+						headers: headers as never,
+					},
+				),
+			).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+		}
+		for (const headers of [
+			{ Accept: "json" },
+			[["Accept", "json"]],
+			new Headers({ Accept: "json" }),
+		]) {
+			await expect(
+				createIssue(
+					{ summary: "S", queue: "Q" },
+					{ client, headers: headers as never },
+				),
+			).resolves.toEqual({ key: "BTB-1" });
+		}
+		expect(calls).toBe(3);
 	});
 
 	test("rejects invalid runtime input before config or client resolution", async () => {

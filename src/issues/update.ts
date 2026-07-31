@@ -4,6 +4,7 @@ import {
 	TrackerClient,
 	type TrackerRequestControls,
 } from "../tracker/client.ts";
+import { isValidTrackerHeaders } from "../tracker/request.ts";
 import type { JsonObject, JsonValue } from "../tracker/schemas.ts";
 import { type CreateInput, parseGenericFields } from "./create.ts";
 
@@ -89,14 +90,16 @@ export async function updateIssue(
 	input: UpdateInput = {},
 	options: UpdateOptions = {},
 ): Promise<JsonObject> {
-	if (!isRecord(options)) {
+	if (!isPlainRecord(options)) {
 		throw invalidArgument("Update options must be an object.");
 	}
 	validateUpdateOptions(options);
 
 	const normalizedKey = normalizeUpdateIssueKey(issueKey);
 	const built = buildUpdateRequest(normalizedKey, input);
-	const client = options.client;
+	const client = hasDefinedOwnProperty(options, "client")
+		? options.client
+		: undefined;
 
 	if (client !== undefined) {
 		return client.updateIssue(
@@ -106,7 +109,9 @@ export async function updateIssue(
 		);
 	}
 
-	const config = options.config ?? getTrackerConfig();
+	const config = hasDefinedOwnProperty(options, "config")
+		? options.config
+		: getTrackerConfig();
 	validateRuntimeTrackerConfig(config);
 	return new TrackerClient(config).updateIssue(
 		normalizedKey,
@@ -120,7 +125,7 @@ function buildUpdateRequestUnsafe(
 	input: UpdateInput,
 ): BuiltUpdateRequest {
 	const normalizedKey = normalizeUpdateIssueKey(issueKey);
-	if (!isRecord(input)) {
+	if (!isPlainRecord(input)) {
 		throw invalidArgument("Update input must be an object.");
 	}
 
@@ -130,8 +135,12 @@ function buildUpdateRequestUnsafe(
 		if (hasDefinedOwnProperty(input, field)) typedFields.add(field);
 	}
 
-	const unset = parseUnset(input.unset);
-	const clearTags = parseClearTags(input.clearTags);
+	const unset = parseUnset(
+		hasDefinedOwnProperty(input, "unset") ? input.unset : undefined,
+	);
+	const clearTags = parseClearTags(
+		hasDefinedOwnProperty(input, "clearTags") ? input.clearTags : undefined,
+	);
 	validateClearCollisions(body, typedFields, unset, clearTags);
 
 	applyTypedField(body, input, "summary", validateSummary);
@@ -294,50 +303,51 @@ function normalizeTags(value: unknown): string[] {
 
 function validateUpdateOptions(options: Record<string, unknown>): void {
 	for (const name of ["request", "controls"] as const) {
+		if (!hasDefinedOwnProperty(options, name)) continue;
 		const controls = options[name];
-		if (controls !== undefined) {
-			if (!isRecord(controls)) {
-				throw invalidArgument(`Update ${name} must be an object.`);
-			}
-			validateControls(controls);
+		if (!isPlainRecord(controls)) {
+			throw invalidArgument(`Update ${name} must be an object.`);
 		}
+		validateControls(controls);
 	}
 	validateControls(options);
 
-	if (options.client !== undefined) {
+	if (hasDefinedOwnProperty(options, "client")) {
 		const client = options.client;
-		if (!isRecord(client) || typeof client.updateIssue !== "function") {
+		if (!isObjectLike(client) || typeof client.updateIssue !== "function") {
 			throw invalidArgument("Update client must implement updateIssue.");
 		}
 	}
-	if (options.config !== undefined) {
+	if (hasDefinedOwnProperty(options, "config")) {
 		validateRuntimeTrackerConfig(options.config);
 	}
 }
 
 function validateControls(value: Record<string, unknown>): void {
-	if (value.headers !== undefined) {
-		try {
-			new Headers(value.headers as never);
-		} catch {
-			throw invalidArgument("Update request headers are invalid.");
-		}
+	if (
+		hasDefinedOwnProperty(value, "headers") &&
+		!isValidTrackerHeaders(value.headers)
+	) {
+		throw invalidArgument("Update request headers are invalid.");
 	}
-	if (value.timeoutMs !== undefined && !isFiniteNonNegative(value.timeoutMs)) {
+	if (
+		hasDefinedOwnProperty(value, "timeoutMs") &&
+		!isFiniteNonNegative(value.timeoutMs)
+	) {
 		throw invalidArgument("Update timeoutMs is invalid.");
 	}
 	for (const name of ["maxRetries", "maxRetryDelayMs"] as const) {
 		if (
-			value[name] !== undefined &&
+			hasDefinedOwnProperty(value, name) &&
 			(!Number.isInteger(value[name]) || (value[name] as number) < 0)
 		) {
 			throw invalidArgument(`Update ${name} is invalid.`);
 		}
 	}
-	if (value.signal !== undefined) {
+	if (hasDefinedOwnProperty(value, "signal")) {
 		const signal = value.signal;
 		if (
-			!isRecord(signal) ||
+			!isObjectLike(signal) ||
 			typeof signal.addEventListener !== "function" ||
 			typeof signal.removeEventListener !== "function" ||
 			typeof signal.aborted !== "boolean"
@@ -350,11 +360,18 @@ function validateControls(value: Record<string, unknown>): void {
 function validateRuntimeTrackerConfig(
 	value: unknown,
 ): asserts value is TrackerConfig {
-	if (!isRecord(value)) throw invalidArgument("Tracker config is invalid.");
-	if (typeof value.baseUrl !== "string" || !isHttpUrl(value.baseUrl)) {
+	if (!isPlainRecord(value))
+		throw invalidArgument("Tracker config is invalid.");
+	if (
+		!hasDefinedOwnProperty(value, "baseUrl") ||
+		typeof value.baseUrl !== "string" ||
+		!isHttpUrl(value.baseUrl)
+	) {
 		throw invalidArgument("Tracker config is invalid.");
 	}
 	if (
+		!hasDefinedOwnProperty(value, "token") ||
+		!hasDefinedOwnProperty(value, "authType") ||
 		typeof value.token !== "string" ||
 		value.token.trim().length === 0 ||
 		typeof value.authType !== "string"
@@ -365,13 +382,19 @@ function validateRuntimeTrackerConfig(
 		throw invalidArgument("Tracker config is invalid.");
 	}
 	for (const field of ["orgId", "cloudOrgId", "queue"] as const) {
-		if (value[field] !== undefined && typeof value[field] !== "string") {
+		if (
+			hasDefinedOwnProperty(value, field) &&
+			typeof value[field] !== "string"
+		) {
 			throw invalidArgument("Tracker config is invalid.");
 		}
 	}
-	const orgId = typeof value.orgId === "string" ? value.orgId : undefined;
-	const cloudOrgId =
-		typeof value.cloudOrgId === "string" ? value.cloudOrgId : undefined;
+	const orgId = hasDefinedOwnProperty(value, "orgId")
+		? (value.orgId as string)
+		: undefined;
+	const cloudOrgId = hasDefinedOwnProperty(value, "cloudOrgId")
+		? (value.cloudOrgId as string)
+		: undefined;
 	if (
 		(orgId !== undefined && orgId.trim().length === 0) ||
 		(cloudOrgId !== undefined && cloudOrgId.trim().length === 0) ||
@@ -383,8 +406,14 @@ function validateRuntimeTrackerConfig(
 
 function mergeRequestControls(options: UpdateOptions): TrackerRequestControls {
 	const result: TrackerRequestControls = {};
-	copyControls(result, options.controls);
-	copyControls(result, options.request);
+	copyControls(
+		result,
+		hasDefinedOwnProperty(options, "controls") ? options.controls : undefined,
+	);
+	copyControls(
+		result,
+		hasDefinedOwnProperty(options, "request") ? options.request : undefined,
+	);
 	copyControls(result, options);
 	return result;
 }
@@ -401,7 +430,7 @@ function copyControls(
 		"maxRetries",
 		"maxRetryDelayMs",
 	] as const) {
-		if (controls[name] !== undefined) {
+		if (hasDefinedOwnProperty(controls, name)) {
 			result[name] = controls[name] as never;
 		}
 	}
@@ -427,8 +456,20 @@ function defineJsonProperty(
 	});
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+	try {
+		if (typeof value !== "object" || value === null || Array.isArray(value)) {
+			return false;
+		}
+		const prototype = Object.getPrototypeOf(value);
+		return prototype === Object.prototype || prototype === null;
+	} catch {
+		return false;
+	}
+}
+
+function isObjectLike(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null;
 }
 
 function isFiniteNonNegative(value: unknown): value is number {
