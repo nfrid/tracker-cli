@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { CliError } from "../errors.ts";
 import {
+	escapeTerminalText,
 	formatJson,
 	formatPretty,
 	formatTable,
@@ -87,6 +88,33 @@ describe("pure CLI formatters", () => {
 		);
 		expect(accessed).toBe(false);
 		expect(formatJson(undefined)).toBe("null\n");
+	});
+
+	test("escapes DEL/C1 controls while preserving Unicode and JSON round-trip", () => {
+		const dangerous = "é\u001b\u007f\u0080\u009f\r\n\t";
+		const json = formatJson({ dangerous });
+		expect(json).not.toContain("\u001b");
+		expect(
+			[...json].some((character) => {
+				const code = character.codePointAt(0) ?? 0;
+				return code === 0x1b || (code >= 0x7f && code <= 0x9f);
+			}),
+		).toBe(false);
+		expect(JSON.parse(json).dangerous).toBe(dangerous);
+		const pretty = formatPretty({ dangerous, [dangerous]: dangerous });
+		const table = formatTable([{ dangerous: { value: dangerous } }]);
+		for (const output of [pretty, table]) {
+			expect(output).not.toContain("\u001b");
+			expect(
+				[...output].some((character) => {
+					const code = character.codePointAt(0) ?? 0;
+					return code >= 0x7f && code <= 0x9f;
+				}),
+			).toBe(false);
+		}
+		expect(escapeTerminalText("line\r\u001b\u0080\n\t")).toBe(
+			"line\\r\\u001b\\u0080\n\t",
+		);
 	});
 
 	test("resolves auto formats and color only for human output", () => {

@@ -40,6 +40,54 @@ describe("bin JSON and human error routing", () => {
 		expect(runnerCalls).toBe(3);
 	});
 
+	test("skips env loading for genuine help/version but not inline values", async () => {
+		for (const args of [
+			["--help"],
+			["--version"],
+			["create", "--help"],
+			["issue", "-h"],
+		]) {
+			let loadCalls = 0;
+			let stdout = "";
+			let stderr = "";
+			const exitCode = await main(
+				args,
+				async () => {
+					loadCalls += 1;
+					throw new Error("loader must not run");
+				},
+				{
+					stdout: {
+						write: (value) => {
+							stdout += String(value);
+							return true;
+						},
+					},
+					stderr: {
+						write: (value) => {
+							stderr += String(value);
+							return true;
+						},
+					},
+				},
+			);
+			expect(exitCode).toBe(0);
+			expect(loadCalls).toBe(0);
+			expect(stdout.length).toBeGreaterThan(0);
+			expect(stderr).toBe("");
+		}
+
+		let loadCalls = 0;
+		const inline = await runMain(
+			["create", "--summary", "--help", "--dry-run"],
+			async () => {
+				loadCalls += 1;
+			},
+		);
+		expect(inline.exitCode).toBe(0);
+		expect(loadCalls).toBe(1);
+	});
+
 	test("writes one JSON argument error and no human stderr", async () => {
 		const result = await runBin(["--json", "issue"]);
 		const document = parseJsonDocument(result.stdout);
@@ -272,10 +320,13 @@ describe("bin JSON and human error routing", () => {
 
 	test("uses stderr TTY and color flags for human errors", async () => {
 		const errorRunner: CliRunner = async () => {
-			throw new Error("failure");
+			throw new Error("failure\u001b\u007f\u0080\r\n");
 		};
 		const auto = await runMainWithTTY(["create"], errorRunner, true);
 		expect(auto.stderr).toContain("\u001b[");
+		expect(auto.stderr).toContain("\\u001b");
+		expect(auto.stderr).not.toContain("\u0080");
+		expect(auto.stderr).not.toContain("\r");
 
 		const forced = await runMainWithTTY(
 			["--color", "--format", "pretty", "create"],

@@ -25,6 +25,49 @@ function serializationError(): CliError {
 	return new CliError("CLI output cannot be serialized", 1, "API_ERROR");
 }
 
+function unicodeEscape(character: string): string {
+	const code = character.codePointAt(0) ?? 0;
+	return `\\u${code.toString(16).padStart(4, "0")}`;
+}
+
+/** Escape terminal-dangerous DEL/C1 characters after JSON serialization. */
+export function escapeJsonTerminalControls(value: string): string {
+	return value.replace(/[\u007f-\u009f]/gu, unicodeEscape);
+}
+
+/** Escape terminal controls in human diagnostics while retaining LF/tab. */
+export function escapeTerminalText(value: string): string {
+	let result = "";
+	for (const character of value) {
+		const code = character.codePointAt(0) ?? 0;
+		if (code === 0x0a || code === 0x09) {
+			result += character;
+		} else if (code === 0x0d) {
+			result += "\\r";
+		} else if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) {
+			result += unicodeEscape(character);
+		} else {
+			result += character;
+		}
+	}
+	return result;
+}
+
+/** JSON.stringify with terminal-safe C1/DEL escaping and safe null fallback. */
+export function safeJsonStringify(
+	value: unknown,
+	space?: string | number,
+): string {
+	try {
+		const serialized = JSON.stringify(value, null, space);
+		return escapeJsonTerminalControls(
+			serialized === undefined ? "null" : serialized,
+		);
+	} catch {
+		throw serializationError();
+	}
+}
+
 function visitOwnArray(
 	input: unknown[],
 	visit: (value: unknown) => unknown,
@@ -97,13 +140,13 @@ export function normalizeFormatValue(value: unknown): unknown {
 
 /** Format an unwrapped, indented JSON document. */
 export function formatJson(value: unknown): string {
-	return `${JSON.stringify(normalizeValue(value, true), null, 2)}\n`;
+	return `${safeJsonStringify(normalizeValue(value, true), 2)}\n`;
 }
 
 const IDENTIFIER_KEY = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
 function prettyKey(key: string, color: boolean): string {
-	const rendered = IDENTIFIER_KEY.test(key) ? key : JSON.stringify(key);
+	const rendered = IDENTIFIER_KEY.test(key) ? key : safeJsonStringify(key);
 	return paint(rendered, color, ANSI_BOLD);
 }
 
@@ -125,8 +168,7 @@ function indentLines(value: string, spaces: number): string {
 }
 
 function prettyScalar(value: unknown): string {
-	if (typeof value === "string") return JSON.stringify(value);
-	return JSON.stringify(value);
+	return safeJsonStringify(value);
 }
 
 function prettyValue(value: unknown, indent: number, color: boolean): string {
@@ -173,13 +215,14 @@ export function formatPretty(
 }
 
 function stableJson(value: unknown): string {
-	if (value === null || typeof value !== "object") return JSON.stringify(value);
+	if (value === null || typeof value !== "object")
+		return safeJsonStringify(value);
 	if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
 	return `{${Object.keys(value as Record<string, unknown>)
 		.sort()
 		.map(
 			(key) =>
-				`${JSON.stringify(key)}:${stableJson(
+				`${safeJsonStringify(key)}:${stableJson(
 					(value as Record<string, unknown>)[key],
 				)}`,
 		)
@@ -195,15 +238,18 @@ function isUnsafeTableString(value: string): boolean {
 }
 
 function tableCell(value: unknown): string {
+	if (value === undefined) return "";
 	if (typeof value === "string") {
-		return isUnsafeTableString(value) ? JSON.stringify(value) : value;
+		return isUnsafeTableString(value) ? safeJsonStringify(value) : value;
 	}
 	if (value !== null && typeof value === "object") return stableJson(value);
-	return JSON.stringify(value);
+	return safeJsonStringify(value);
 }
 
 function tableHeader(value: string, color: boolean): string {
-	const rendered = isUnsafeTableString(value) ? JSON.stringify(value) : value;
+	const rendered = isUnsafeTableString(value)
+		? safeJsonStringify(value)
+		: value;
 	return paint(rendered, color, ANSI_BOLD);
 }
 

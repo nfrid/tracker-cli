@@ -1,5 +1,6 @@
 import { downloadIssueAttachments } from "../attachments/download.ts";
 import { isDefaultRawOutput, writeCommandOutput } from "../cli/output.ts";
+import { resolveTrackerConfig, validateTrackerConfig } from "../config.ts";
 import { CliError } from "../errors.ts";
 import type { Command } from "./types.ts";
 
@@ -10,7 +11,10 @@ export const attachmentsCommand: Command = {
 	usage: "tracker-cli attachments <issue-key> [--dir <path>] [--json]",
 	async run(args, context) {
 		const { issueKey, dir, json } = parseAttachmentsArgs(args);
-		const result = await downloadIssueAttachments(issueKey, { dir });
+		const config = validateTrackerConfig(
+			resolveTrackerConfig(context.config).config,
+		);
+		const result = await downloadIssueAttachments(issueKey, { dir, config });
 
 		if (!result && isDefaultRawOutput(context, json)) {
 			context.stdout.write("No attachment links found.\n");

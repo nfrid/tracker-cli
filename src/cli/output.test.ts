@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import type { CommandContext } from "../commands/types.ts";
-import { writeCommandOutput } from "./output.ts";
+import { CliError } from "../errors.ts";
+import {
+	writeCommandOutput,
+	writeJsonError,
+	writeJsonSuccess,
+} from "./output.ts";
 
 function output(
 	isTTY?: boolean,
@@ -55,5 +60,66 @@ describe("central CLI output", () => {
 			ok: true,
 			data: { a: 1 },
 		});
+	});
+
+	test("normalizes JSON envelopes without invoking accessors or toJSON", () => {
+		const envelope = output(false);
+		let accessed = false;
+		const data: Record<string, unknown> = {
+			undefinedValue: undefined,
+			functionValue: () => "hidden",
+			symbolValue: Symbol("hidden"),
+			toJSON() {
+				accessed = true;
+				return "hidden";
+			},
+		};
+		Object.defineProperty(data, "accessor", {
+			enumerable: true,
+			get() {
+				accessed = true;
+				return "hidden";
+			},
+		});
+		writeCommandOutput(envelope.context, data, true);
+		expect(accessed).toBe(false);
+		expect(JSON.parse(envelope.stdout())).toEqual({
+			schemaVersion: 1,
+			ok: true,
+			data: {
+				accessor: null,
+				functionValue: null,
+				symbolValue: null,
+				toJSON: null,
+				undefinedValue: null,
+			},
+		});
+
+		const topLevel = output(false);
+		writeJsonSuccess(topLevel.context, undefined);
+		expect(JSON.parse(topLevel.stdout()).data).toBeNull();
+	});
+
+	test("normalizes control bytes and rejects unsafe envelope data atomically", () => {
+		const error = output(false);
+		writeJsonError(error.context, {
+			code: "API_ERROR",
+			message: "bad\u001b\u007f\u0080",
+		});
+		expect(error.stdout()).not.toContain("\u001b");
+		expect(JSON.parse(error.stdout()).error.message).toBe(
+			"bad\u001b\u007f\u0080",
+		);
+
+		const cycle: Record<string, unknown> = {};
+		cycle.self = cycle;
+		const cycleOutput = output(false);
+		expect(() => writeCommandOutput(cycleOutput.context, cycle, true)).toThrow(
+			CliError,
+		);
+		expect(cycleOutput.stdout()).toBe("");
+		const bigintOutput = output(false);
+		expect(() => writeJsonSuccess(bigintOutput.context, 1n)).toThrow(CliError);
+		expect(bigintOutput.stdout()).toBe("");
 	});
 });
