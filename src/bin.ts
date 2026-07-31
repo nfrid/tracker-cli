@@ -12,10 +12,16 @@ import type { CommandContext } from "./commands/types.ts";
 import { loadTrackerEnv } from "./env.ts";
 import { CliError } from "./errors.ts";
 
+export type CliRunner = (
+	args: string[],
+	streams: CommandContext,
+) => Promise<void>;
+
 export async function main(
 	args: string[],
 	loadEnv: () => Promise<void> = loadTrackerEnv,
 	streams: CommandContext = { stdout: process.stdout, stderr: process.stderr },
+	run: CliRunner = runCli,
 ): Promise<number> {
 	const json = isJsonMode(args);
 	try {
@@ -31,7 +37,7 @@ export async function main(
 		return getCliExitCode(configError);
 	}
 	try {
-		await runCli(args, streams);
+		await run(args, streams);
 		return 0;
 	} catch (error) {
 		if (!json) streams.stderr.write(`${formatCliError(error)}\n`);

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { main } from "./bin.ts";
+import { type CliRunner, main } from "./bin.ts";
 import type { CommandContext } from "./commands/types.ts";
 
 type CliProcessResult = {
@@ -13,21 +13,31 @@ const binPath = new URL("./bin.ts", import.meta.url).pathname;
 describe("bin JSON and human error routing", () => {
 	test("loads env only for actual update dry-runs", async () => {
 		let loadCalls = 0;
+		let runnerCalls = 0;
 		const loadEnv = async () => {
 			loadCalls += 1;
+		};
+		const runner: CliRunner = async () => {
+			runnerCalls += 1;
 		};
 
 		const dryRun = await runMain(
 			["update", "BTB-1", "--summary", "S", "--dry-run"],
 			loadEnv,
+			runner,
 		);
 		expect(dryRun.exitCode).toBe(0);
 		expect(loadCalls).toBe(0);
 
-		await runMain(["create", "--summary", "update", "--dry-run"], loadEnv);
+		await runMain(
+			["create", "--summary", "update", "--dry-run"],
+			loadEnv,
+			runner,
+		);
 		expect(loadCalls).toBe(1);
-		await runMain(["update", "BTB-1", "--summary", "S"], loadEnv);
+		await runMain(["update", "BTB-1", "--summary", "S"], loadEnv, runner);
 		expect(loadCalls).toBe(2);
+		expect(runnerCalls).toBe(3);
 	});
 
 	test("writes one JSON argument error and no human stderr", async () => {
@@ -259,23 +269,29 @@ async function runBin(
 async function runMain(
 	args: string[],
 	loadEnv: () => Promise<void>,
+	runner: CliRunner = async () => undefined,
 ): Promise<CliProcessResult> {
 	let stdout = "";
 	let stderr = "";
-	const exitCode = await main(args, loadEnv, {
-		stdout: {
-			write: (value) => {
-				stdout += String(value);
-				return true;
+	const exitCode = await main(
+		args,
+		loadEnv,
+		{
+			stdout: {
+				write: (value) => {
+					stdout += String(value);
+					return true;
+				},
+			},
+			stderr: {
+				write: (value) => {
+					stderr += String(value);
+					return true;
+				},
 			},
 		},
-		stderr: {
-			write: (value) => {
-				stderr += String(value);
-				return true;
-			},
-		},
-	});
+		runner,
+	);
 	return { exitCode, stdout, stderr };
 }
 
