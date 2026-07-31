@@ -26,6 +26,9 @@ export type TrackerRequestControls = Pick<
 	"headers" | "timeoutMs" | "signal" | "maxRetries" | "maxRetryDelayMs"
 >;
 
+export type TrackerSearchRequestControls = TrackerRequestControls &
+	Pick<TrackerRequestOptions, "query" | "onResponse">;
+
 const COMMENTS_PER_PAGE = 100;
 
 export class TrackerClient {
@@ -72,7 +75,7 @@ export class TrackerClient {
 	/** Search is a read operation at the API level, but Tracker exposes it as POST. */
 	async searchIssues(
 		query: JsonObject = {},
-		options: TrackerRequestControls = {},
+		options: TrackerSearchRequestControls = {},
 	): Promise<JsonObject[]> {
 		return request<JsonObject[]>(this.config, "/issues/_search", {
 			...options,

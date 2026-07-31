@@ -44,9 +44,26 @@ export {
 	getIssue,
 } from "./issues/get-issue.ts";
 export {
+	type BuiltSearchRequest,
+	buildSearchRequest,
+	countIssues,
+	DEFAULT_SEARCH_LIMIT,
+	MAX_SEARCH_LIMIT,
+	parseSearchSort,
+	SEARCH_PAGE_SIZE,
+	type SearchClient,
+	type SearchFields,
+	type SearchInput,
+	type SearchOptions,
+	type SearchSort,
+	type SearchSortDirection,
+	searchIssues,
+} from "./issues/search.ts";
+export {
 	TrackerApiError,
 	TrackerClient,
 	type TrackerRequestControls,
+	type TrackerSearchRequestControls,
 } from "./tracker/client.ts";
 export {
 	request,

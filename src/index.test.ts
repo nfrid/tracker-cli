@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import * as api from "./index.ts";
+import { buildSearchRequest, countIssues, searchIssues } from "./index.ts";
 
 const establishedFunctionExports = [
 	"downloadIssueAttachments",
@@ -22,5 +23,11 @@ describe("public API", () => {
 		for (const name of establishedClassExports) {
 			expect(typeof api[name]).toBe("function");
 		}
+	});
+
+	test("exports the Phase 4 search functions", () => {
+		expect(typeof buildSearchRequest).toBe("function");
+		expect(typeof searchIssues).toBe("function");
+		expect(typeof countIssues).toBe("function");
 	});
 });

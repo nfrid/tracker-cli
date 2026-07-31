@@ -382,6 +382,179 @@ describe("runCli", () => {
 		});
 		expect(output.stderr()).toBe("");
 	});
+
+	test("runs plain and JSON search/count with exact API placement", async () => {
+		const requests: Request[] = [];
+		globalThis.fetch = (async (input, init) => {
+			const request = new Request(String(input), init);
+			requests.push(request);
+			if (request.url.endsWith("/_count")) return Response.json({ count: 1 });
+			return Response.json([{ key: "BTB-1" }], {
+				headers: { "X-Total-Pages": "1" },
+			});
+		}) as typeof fetch;
+		const env = {
+			YANDEX_TRACKER_BASE_URL: "https://tracker.example/v2",
+			YANDEX_TRACKER_TOKEN: "test-token",
+			YANDEX_TRACKER_ORG_ID: "org-1",
+		};
+
+		const plain = createOutput();
+		await runCli(
+			["search", "--queue", "BTB", "--fields", "key", "--limit", "1"],
+			{
+				...plain.context,
+				config: { env },
+			},
+		);
+		expect(JSON.parse(plain.stdout())).toEqual([{ key: "BTB-1" }]);
+		expect(new URL(requests[0]?.url ?? "").toString()).toBe(
+			"https://tracker.example/v2/issues/_search?page=1&perPage=1&fields=key",
+		);
+		expect(await requests[0]?.json()).toEqual({
+			query: 'Queue: "BTB" Resolution: empty()',
+		});
+
+		const globalJson = createOutput();
+		await runCli(["--json", "search", "--queue", "BTB", "--limit", "1"], {
+			...globalJson.context,
+			config: { env },
+		});
+		expect(JSON.parse(globalJson.stdout())).toMatchObject({
+			schemaVersion: 1,
+			ok: true,
+			data: [{ key: "BTB-1" }],
+		});
+
+		const localJsonCount = createOutput();
+		await runCli(["search", "--json", "--queue", "BTB", "--count"], {
+			...localJsonCount.context,
+			config: { env },
+		});
+		expect(JSON.parse(localJsonCount.stdout())).toMatchObject({
+			schemaVersion: 1,
+			ok: true,
+			data: 1,
+		});
+		expect(
+			requests.filter((request) => request.url.endsWith("/_count")),
+		).toHaveLength(1);
+	});
+
+	test("resolves project and environment queues and supports raw and closed search", async () => {
+		const root = mkdtempSync(
+			join(process.env.TMPDIR ?? "/tmp", "tracker-cli-search-"),
+		);
+		writeFileSync(join(root, ".tracker.json"), '{"queue":"PROJECT"}');
+		const requests: Request[] = [];
+		globalThis.fetch = (async (input, init) => {
+			const request = new Request(String(input), init);
+			requests.push(request);
+			return Response.json([{ key: "BTB-1" }], {
+				headers: { "X-Total-Pages": "1" },
+			});
+		}) as typeof fetch;
+		const env = {
+			YANDEX_TRACKER_BASE_URL: "https://tracker.example/v2",
+			YANDEX_TRACKER_TOKEN: "test-token",
+			YANDEX_TRACKER_ORG_ID: "org-1",
+			YANDEX_TRACKER_QUEUE: "ENV",
+		};
+		try {
+			const configured = createOutput();
+			await runCli(["search", "--limit", "1"], {
+				...configured.context,
+				config: { cwd: root, env },
+			});
+			expect(await requests[0]?.json()).toEqual({
+				query: 'Queue: "ENV" Resolution: empty()',
+			});
+
+			const explicit = createOutput();
+			await runCli(["--queue", "CLI", "search", "--closed", "--limit", "1"], {
+				...explicit.context,
+				config: { cwd: root, env },
+			});
+			expect(await requests[1]?.json()).toEqual({
+				query: 'Queue: "CLI" Resolution: notEmpty()',
+			});
+
+			const { YANDEX_TRACKER_QUEUE: _projectQueue, ...projectEnv } = env;
+			const project = createOutput();
+			await runCli(["search", "--limit", "1"], {
+				...project.context,
+				config: { cwd: root, env: projectEnv },
+			});
+			expect(await requests[2]?.json()).toEqual({
+				query: 'Queue: "PROJECT" Resolution: empty()',
+			});
+
+			const raw = createOutput();
+			await runCli(
+				["search", "--query", "Queue: BTB OR Status: Open", "--limit", "1"],
+				{
+					...raw.context,
+					config: { env: projectEnv },
+				},
+			);
+			expect(await requests[3]?.json()).toEqual({
+				query: "Queue: BTB OR Status: Open",
+			});
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("describes closed search as resolved-only", async () => {
+		const output = createOutput();
+		await runCli(["search", "--help"], output.context);
+		expect(output.stdout()).toContain("search resolved issues only");
+		expect(output.stderr()).toBe("");
+	});
+
+	test("writes one JSON error for invalid search arguments and config", async () => {
+		const env = {
+			YANDEX_TRACKER_BASE_URL: "https://tracker.example/v2",
+			YANDEX_TRACKER_TOKEN: "test-token",
+			YANDEX_TRACKER_ORG_ID: "org-1",
+		};
+		for (const args of [
+			["--json", "search", "--fields", "all,key"],
+			["search", "--json", "--count", "--fields", "key"],
+			["search", "--json", "--count", "--sort", "summary:asc"],
+			["search", "--json", "--count", "--limit", "1"],
+			["search", "--json", "--limit", "0"],
+			["search", "--json", "--sort", "summary"],
+			["search", "--json", "--query", "raw", "--status", "Open"],
+		]) {
+			const output = createOutput();
+			await expect(
+				runCli(args, { ...output.context, config: { env } }),
+			).rejects.toThrow();
+			const document = JSON.parse(output.stdout());
+			expect(document).toMatchObject({
+				schemaVersion: 1,
+				ok: false,
+				error: { code: "INVALID_ARGUMENT" },
+			});
+			expect(output.stdout().match(/"schemaVersion"/g)).toHaveLength(1);
+			expect(output.stderr()).toBe("");
+		}
+
+		const missingQueue = createOutput();
+		await expect(
+			runCli(["--json", "search"], {
+				...missingQueue.context,
+				config: { env },
+			}),
+		).rejects.toThrow();
+		expect(JSON.parse(missingQueue.stdout())).toMatchObject({
+			schemaVersion: 1,
+			ok: false,
+			error: { code: "CONFIG_ERROR" },
+		});
+		expect(missingQueue.stderr()).toBe("");
+	});
 });
 
 describe("getCliExitCode", () => {

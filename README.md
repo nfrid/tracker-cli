@@ -40,6 +40,9 @@ tracker-cli issue BTB-123 --json --raw
 tracker-cli attachments BTB-123 --json
 tracker-cli config show --json
 tracker-cli config check
+tracker-cli search --queue BTB --status Open --limit 20
+tracker-cli search --query 'Queue: BTB OR Status: Open' --fields key,summary
+tracker-cli search --queue BTB --count
 ```
 
 Success responses have the shape `{ "schemaVersion": 1, "ok": true, "data": ... }`;
@@ -86,6 +89,8 @@ import {
   loadTrackerEnv,
   TrackerClient,
   getTrackerConfig,
+  searchIssues,
+  countIssues,
 } from "tracker-cli";
 
 await loadTrackerEnv();
@@ -93,10 +98,13 @@ const issue = await getIssue("BTB-123", {
   fields: ["summary", "description", "comments", "mergeRequests"],
 });
 const formatted = formatIssue(issue);
+const openIssues = await searchIssues({ queue: "BTB", limit: 20 });
+const issueCount = await countIssues({ queue: "BTB", status: "Open" });
 ```
 
-`getIssue` returns filtered Tracker JSON. `formatIssue` applies the CLI's
-human-oriented shaping. `downloadIssueAttachments` mirrors `attachments`. The
+`getIssue` returns filtered Tracker JSON. Structured search defaults to
+unresolved issues; use `query` for raw TQL and `closed: true` for resolved
+issues. `formatIssue` applies the CLI's human-oriented shaping. `downloadIssueAttachments` mirrors `attachments`. The
 CLI bin remains available for direct and agent workflows.
 
 The output helpers and stable JSON error codes are also exported for callers

@@ -4,6 +4,7 @@ import { redactSecrets } from "./cli/output.ts";
 import { attachmentsCommand } from "./commands/attachments.ts";
 import { configCommand } from "./commands/config.ts";
 import { issueCommand } from "./commands/issue.ts";
+import { searchCommand } from "./commands/search.ts";
 import type { CommandContext } from "./commands/types.ts";
 import { CliError } from "./errors.ts";
 import { styles } from "./styles.ts";
@@ -80,6 +81,43 @@ Environment:
 		);
 
 	program
+		.command(searchCommand.name)
+		.description(searchCommand.description)
+		.option("--query <tql>", "raw Tracker query")
+		.option("--queue <queue>", "Tracker queue")
+		.option("--assignee <value>", "assignee filter")
+		.option("--status <value>", "status filter")
+		.option("--sprint <value>", "sprint filter")
+		.option("--closed", "search resolved issues only")
+		.option("--sort <sort>", "sort fields, for example summary:asc")
+		.option("--fields <fields>", "comma-separated fields, or 'all'")
+		.option("--limit <n>", "maximum number of issues")
+		.option("--count", "return only the matching issue count")
+		.option("--json", "write a versioned JSON envelope")
+		.action(
+			async (options: {
+				query?: string;
+				queue?: string;
+				assignee?: string;
+				status?: string;
+				sprint?: string;
+				closed?: boolean;
+				sort?: string;
+				fields?: string;
+				limit?: string;
+				count?: boolean;
+				json?: boolean;
+			}) => {
+				const globalOptions = program.opts() as {
+					json?: boolean;
+					queue?: string;
+				};
+				const args = searchCommandArgs(options, globalOptions);
+				await searchCommand.run(args, context);
+			},
+		);
+
+	program
 		.command(`${attachmentsCommand.name} <issue-key>`)
 		.description(attachmentsCommand.description)
 		.option(
@@ -121,6 +159,42 @@ Environment:
 	}
 
 	return program;
+}
+
+function searchCommandArgs(
+	options: {
+		query?: string;
+		queue?: string;
+		assignee?: string;
+		status?: string;
+		sprint?: string;
+		closed?: boolean;
+		sort?: string;
+		fields?: string;
+		limit?: string;
+		count?: boolean;
+		json?: boolean;
+	},
+	globalOptions: { json?: boolean; queue?: string },
+): string[] {
+	const args: string[] = [];
+	const values: Array<[string, string | undefined]> = [
+		["query", options.query],
+		["queue", options.queue ?? globalOptions.queue],
+		["assignee", options.assignee],
+		["status", options.status],
+		["sprint", options.sprint],
+		["sort", options.sort],
+		["fields", options.fields],
+		["limit", options.limit],
+	];
+	for (const [name, value] of values) {
+		if (value !== undefined) args.push(`--${name}`, value);
+	}
+	if (options.closed) args.push("--closed");
+	if (options.count) args.push("--count");
+	if (options.json || globalOptions.json) args.push("--json");
+	return args;
 }
 
 function addConfigOptions(command: CommanderCommand, includeJson = true): void {
@@ -213,11 +287,17 @@ const CLI_OPTIONS_WITH_VALUES = new Set([
 	"--fields",
 	"-f",
 	"--dir",
+	"--query",
+	"--assignee",
+	"--status",
+	"--sprint",
+	"--sort",
+	"--limit",
 ]);
 
 function hasCommand(args: string[]): boolean {
 	return getPositionalArguments(args).some((arg) =>
-		["issue", "attachments", "config"].includes(arg),
+		["issue", "attachments", "search", "config"].includes(arg),
 	);
 }
 
