@@ -15,12 +15,15 @@ export type JsonErrorEnvelope = {
 };
 
 export function redactSecrets(value: unknown): unknown {
-	const secrets = [
+	const configured = [
 		Bun.env.YANDEX_TRACKER_TOKEN,
 		Bun.env.YANDEX_TRACKER_CLOUD_ORG_ID,
 		Bun.env.YANDEX_TRACKER_ORG_ID,
 	].filter((secret): secret is string => Boolean(secret));
-	const all = [...secrets, ...secrets.map(encodeURIComponent)];
+	const secrets = configured
+		.flatMap((secret) => [secret, secret.trim()])
+		.filter(Boolean);
+	const all = [...new Set([...secrets, ...secrets.map(encodeURIComponent)])];
 	const active = new WeakSet<object>();
 	function visit(input: unknown): unknown {
 		if (typeof input === "string")
