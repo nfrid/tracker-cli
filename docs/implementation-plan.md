@@ -185,7 +185,9 @@ a workflow requires one. The `transitions` command performs one typed GET;
 Official transition-array, legacy-object, and empty execute responses remain
 compatible, while command output normalizes an empty response to `null`.
 
-### Phase 8: Human-readable output — complete
+### Phase 8: Human-readable output
+
+Status: complete.
 
 The CLI now resolves `--format auto|json|pretty|table` once before command
 execution, selecting deterministic pretty output for TTY objects/scalars and

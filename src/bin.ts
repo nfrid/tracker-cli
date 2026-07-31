@@ -31,7 +31,7 @@ export async function main(
 		if (json) writeCliJsonError(streams, error);
 		else
 			streams.stderr.write(
-				`${formatCliError(error, cliErrorOptions(args, streams))}\n`,
+				`${formatCliError(error, { ...cliErrorOptions(args, streams), color: "never" })}\n`,
 			);
 		return getCliExitCode(error);
 	}
@@ -79,13 +79,19 @@ function cliErrorOptions(
 			: formatArg === "--format"
 				? args[args.indexOf(formatArg) + 1]
 				: formatArg.slice("--format=".length);
+	const colorCount = args.filter((arg) => arg === "--color").length;
+	const noColorCount = args.filter((arg) => arg === "--no-color").length;
+	const invalidColor =
+		(colorCount > 0 && noColorCount > 0) || colorCount > 1 || noColorCount > 1;
 	return {
 		isTTY: streams.stderr.isTTY === true,
-		color: args.includes("--color")
-			? "always"
-			: args.includes("--no-color")
-				? "never"
-				: "auto",
+		color: invalidColor
+			? "never"
+			: colorCount > 0
+				? "always"
+				: noColorCount > 0
+					? "never"
+					: "auto",
 		format:
 			format === "json" ||
 			format === "pretty" ||

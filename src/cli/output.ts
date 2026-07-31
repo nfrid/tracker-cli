@@ -101,7 +101,20 @@ export function redactSecrets(
 			throw new CliError("CLI output cannot be serialized", 1, "API_ERROR");
 		active.add(input);
 		try {
-			if (Array.isArray(input)) return input.map(visit);
+			if (Array.isArray(input)) {
+				const result: unknown[] = new Array(input.length);
+				for (let index = 0; index < input.length; index += 1) {
+					const descriptor = Object.getOwnPropertyDescriptor(
+						input,
+						String(index),
+					);
+					result[index] =
+						descriptor && "value" in descriptor
+							? visit(descriptor.value)
+							: undefined;
+				}
+				return result;
+			}
 			const result: Record<string, unknown> = {};
 			for (const key of Object.keys(input)) {
 				const descriptor = Object.getOwnPropertyDescriptor(input, key);

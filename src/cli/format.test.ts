@@ -23,6 +23,8 @@ describe("pure CLI formatters", () => {
 
 	test("formats every table shape as deterministic TSV", () => {
 		expect(formatTable([])).toBe("(empty)\n");
+		expect(formatTable({})).toBe("(empty)\n");
+		expect(formatTable([{}, {}])).toBe("value\n{}\n{}\n");
 		expect(formatTable([{ b: 2 }, { a: "x", b: 3 }])).toBe("a\tb\n\t2\nx\t3\n");
 		expect(formatTable(["x", "a\tb", { z: 1, a: 2 }])).toBe(
 			'value\nx\n"a\\tb"\n{"a":2,"z":1}\n',
@@ -31,6 +33,12 @@ describe("pure CLI formatters", () => {
 			'a\tx\nz\t{"a":1,"b":2}\n',
 		);
 		expect(formatTable("line\nvalue")).toBe('value\n"line\\nvalue"\n');
+		expect(formatTable(["x", { a: 1 }], { color: true })).toBe(
+			'\u001b[1mvalue\u001b[22m\nx\n{"a":1}\n',
+		);
+		expect(formatTable(1, { color: true })).toBe(
+			"\u001b[1mvalue\u001b[22m\n1\n",
+		);
 	});
 
 	test("does not walk inherited properties or mutate input", () => {
@@ -56,6 +64,29 @@ describe("pure CLI formatters", () => {
 		cycle.self = cycle;
 		expect(() => formatPretty(cycle)).toThrow(CliError);
 		expect(() => formatTable(1n)).toThrow(CliError);
+	});
+
+	test("keeps JSON omission/null rules without invoking accessors", () => {
+		let accessed = false;
+		const value: Record<string, unknown> = {
+			keep: 1,
+			omit: undefined,
+			functionValue: () => "hidden",
+			symbolValue: Symbol("hidden"),
+			array: [undefined, () => "hidden", Symbol("hidden")],
+		};
+		Object.defineProperty(value, "accessor", {
+			enumerable: true,
+			get() {
+				accessed = true;
+				return "should not be read";
+			},
+		});
+		expect(formatJson(value)).toBe(
+			'{\n  "keep": 1,\n  "array": [\n    null,\n    null,\n    null\n  ]\n}\n',
+		);
+		expect(accessed).toBe(false);
+		expect(formatJson(undefined)).toBe("null\n");
 	});
 
 	test("resolves auto formats and color only for human output", () => {

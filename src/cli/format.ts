@@ -21,23 +21,50 @@ function paint(value: string, color: boolean, ansi: string): string {
  * Own enumerable data properties are used deliberately; inherited and accessor
  * properties are never walked. Repeated references are fine, cycles are not.
  */
-export function normalizeFormatValue(value: unknown): unknown {
+function serializationError(): CliError {
+	return new CliError("CLI output cannot be serialized", 1, "API_ERROR");
+}
+
+function visitOwnArray(
+	input: unknown[],
+	visit: (value: unknown) => unknown,
+	preserveUndefined: boolean,
+): unknown[] {
+	const result: unknown[] = new Array(input.length);
+	for (let index = 0; index < input.length; index += 1) {
+		const descriptor = Object.getOwnPropertyDescriptor(input, String(index));
+		if (!descriptor) {
+			if (!preserveUndefined) result[index] = null;
+			continue;
+		}
+		result[index] =
+			descriptor && "value" in descriptor
+				? visit(descriptor.value)
+				: preserveUndefined
+					? undefined
+					: null;
+	}
+	return result;
+}
+
+function normalizeValue(value: unknown, preserveUndefined: boolean): unknown {
 	const active = new WeakSet<object>();
 
 	function visit(input: unknown): unknown {
-		if (input === undefined || input === null) return null;
-		if (typeof input === "bigint") {
-			throw new CliError("CLI output cannot be serialized", 1, "API_ERROR");
-		}
+		if (input === undefined) return preserveUndefined ? undefined : null;
+		if (input === null) return null;
+		if (typeof input === "bigint") throw serializationError();
 		if (typeof input === "number" && !Number.isFinite(input)) return null;
-		if (typeof input === "function" || typeof input === "symbol") return null;
-		if (typeof input !== "object") return input;
-		if (active.has(input)) {
-			throw new CliError("CLI output cannot be serialized", 1, "API_ERROR");
+		if (typeof input === "function" || typeof input === "symbol") {
+			return preserveUndefined ? undefined : null;
 		}
+		if (typeof input !== "object") return input;
+		if (active.has(input)) throw serializationError();
 		active.add(input);
 		try {
-			if (Array.isArray(input)) return input.map(visit);
+			if (Array.isArray(input)) {
+				return visitOwnArray(input, visit, preserveUndefined);
+			}
 			const result = Object.create(null) as Record<string, unknown>;
 			for (const key of Object.keys(input)) {
 				const descriptor = Object.getOwnPropertyDescriptor(input, key);
@@ -48,7 +75,9 @@ export function normalizeFormatValue(value: unknown): unknown {
 					value:
 						descriptor && "value" in descriptor
 							? visit(descriptor.value)
-							: null,
+							: preserveUndefined
+								? undefined
+								: null,
 				});
 			}
 			return result;
@@ -61,9 +90,14 @@ export function normalizeFormatValue(value: unknown): unknown {
 	return normalized === undefined ? null : normalized;
 }
 
+/** Normalize to a safe human-format value. */
+export function normalizeFormatValue(value: unknown): unknown {
+	return normalizeValue(value, false);
+}
+
 /** Format an unwrapped, indented JSON document. */
 export function formatJson(value: unknown): string {
-	return `${JSON.stringify(normalizeFormatValue(value), null, 2)}\n`;
+	return `${JSON.stringify(normalizeValue(value, true), null, 2)}\n`;
 }
 
 const IDENTIFIER_KEY = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
@@ -195,6 +229,11 @@ export function formatTable(
 					),
 				),
 			].sort();
+			if (keys.length === 0) {
+				return `${tableHeader("value", color)}\n${normalized
+					.map(() => "{}")
+					.join("\n")}\n`;
+			}
 			const lines = [keys.map((key) => tableHeader(key, color)).join("\t")];
 			for (const item of normalized) {
 				lines.push(
@@ -205,22 +244,22 @@ export function formatTable(
 			}
 			return `${lines.join("\n")}\n`;
 		}
-		return `value\n${normalized.map(tableCell).join("\n")}\n`;
+		return `${tableHeader("value", color)}\n${normalized.map(tableCell).join("\n")}\n`;
 	}
 
 	if (normalized !== null && typeof normalized === "object") {
-		const lines = Object.keys(normalized as Record<string, unknown>)
-			.sort()
-			.map(
-				(key) =>
-					`${tableHeader(key, color)}\t${tableCell(
-						(normalized as Record<string, unknown>)[key],
-					)}`,
-			);
+		const keys = Object.keys(normalized as Record<string, unknown>).sort();
+		if (keys.length === 0) return "(empty)\n";
+		const lines = keys.map(
+			(key) =>
+				`${tableHeader(key, color)}\t${tableCell(
+					(normalized as Record<string, unknown>)[key],
+				)}`,
+		);
 		return `${lines.join("\n")}\n`;
 	}
 
-	return `value\n${tableCell(normalized)}\n`;
+	return `${tableHeader("value", color)}\n${tableCell(normalized)}\n`;
 }
 
 export function resolveOutputFormat(

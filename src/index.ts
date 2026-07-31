@@ -32,6 +32,11 @@ export {
 	writeJsonError,
 	writeJsonSuccess,
 } from "./cli/output.ts";
+export type {
+	CommandContext,
+	CommandStream,
+	OutputPreferences,
+} from "./commands/types.ts";
 export {
 	type Environment,
 	getTrackerConfig,

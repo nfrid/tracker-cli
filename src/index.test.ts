@@ -7,7 +7,11 @@ import {
 	buildUpdateRequest,
 	countIssues,
 	createIssue,
+	formatJson,
+	formatPretty,
+	formatTable,
 	listTransitions,
+	resolveOutputFormat,
 	searchIssues,
 	setIssueStatus,
 	updateIssue,
@@ -34,6 +38,13 @@ describe("public API", () => {
 		for (const name of establishedClassExports) {
 			expect(typeof api[name]).toBe("function");
 		}
+	});
+
+	test("exports the human output formatters", () => {
+		expect(typeof formatJson).toBe("function");
+		expect(typeof formatPretty).toBe("function");
+		expect(typeof formatTable).toBe("function");
+		expect(typeof resolveOutputFormat).toBe("function");
 	});
 
 	test("exports the Phase 4 search functions", () => {

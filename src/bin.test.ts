@@ -269,6 +269,76 @@ describe("bin JSON and human error routing", () => {
 			expect(result.stderr).toBe("");
 		}
 	});
+
+	test("uses stderr TTY and color flags for human errors", async () => {
+		const errorRunner: CliRunner = async () => {
+			throw new Error("failure");
+		};
+		const auto = await runMainWithTTY(["create"], errorRunner, true);
+		expect(auto.stderr).toContain("\u001b[");
+
+		const forced = await runMainWithTTY(
+			["--color", "--format", "pretty", "create"],
+			errorRunner,
+			false,
+		);
+		expect(forced.stderr).toContain("\u001b[");
+
+		const never = await runMainWithTTY(
+			["--no-color", "create"],
+			errorRunner,
+			true,
+		);
+		expect(never.stderr).not.toContain("\u001b[");
+
+		const jsonFormat = await runMainWithTTY(
+			["--color", "--format", "json", "create"],
+			errorRunner,
+			true,
+		);
+		expect(jsonFormat.stderr).not.toContain("\u001b[");
+	});
+
+	test("keeps preflight conflicts uncolored and avoids runner/env work", async () => {
+		let loadCalls = 0;
+		let runnerCalls = 0;
+		let stdout = "";
+		const result = await main(
+			["--color", "--no-color", "--json", "create"],
+			async () => {
+				loadCalls += 1;
+			},
+			{
+				stdout: {
+					isTTY: true,
+					write: (value) => {
+						stdout += String(value);
+						return true;
+					},
+				},
+				stderr: { isTTY: true, write: () => true },
+			},
+			async () => {
+				runnerCalls += 1;
+			},
+		);
+		expect(result).not.toBe(0);
+		expect(stdout).toContain('"code": "INVALID_ARGUMENT"');
+		expect(stdout).not.toContain("\u001b[");
+		expect(loadCalls).toBe(0);
+		expect(runnerCalls).toBe(0);
+
+		for (const args of [
+			["--format", "invalid", "create"],
+			["--format", "pretty", "--format", "table", "create"],
+			["--color", "--color", "create"],
+		]) {
+			const invalid = await runMainWithTTY(args, async () => undefined, true);
+			expect(invalid.exitCode).not.toBe(0);
+			expect(invalid.stdout).toBe("");
+			expect(invalid.stderr).not.toContain("\u001b[");
+		}
+	});
 });
 
 async function runBin(
@@ -289,10 +359,19 @@ async function runBin(
 	return { exitCode, stdout, stderr };
 }
 
+async function runMainWithTTY(
+	args: string[],
+	runner: CliRunner,
+	isTTY: boolean,
+): Promise<CliProcessResult> {
+	return runMain(args, async () => undefined, runner, isTTY);
+}
+
 async function runMain(
 	args: string[],
 	loadEnv: () => Promise<void>,
 	runner: CliRunner = async () => undefined,
+	isTTY = false,
 ): Promise<CliProcessResult> {
 	let stdout = "";
 	let stderr = "";
@@ -301,12 +380,14 @@ async function runMain(
 		loadEnv,
 		{
 			stdout: {
+				isTTY,
 				write: (value) => {
 					stdout += String(value);
 					return true;
 				},
 			},
 			stderr: {
+				isTTY,
 				write: (value) => {
 					stderr += String(value);
 					return true;
