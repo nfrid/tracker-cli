@@ -57,6 +57,11 @@ tracker-cli comments add BTB-123 --text "Progress update" --notify-followers
 tracker-cli comments add BTB-123 --text "Do not follow this issue" --no-notify-followers
 tracker-cli comments edit BTB-123 42 --text-file ./comment.txt --dry-run --json
 tracker-cli comments delete BTB-123 42 --confirm
+tracker-cli worklogs list BTB-123 --limit 20
+tracker-cli worklogs search --created-by alice --from 2026-01-01T00:00:00Z
+tracker-cli worklogs add BTB-123 --start 2026-01-01T09:00:00+0300 --duration PT2H --comment "Investigation"
+tracker-cli worklogs edit BTB-123 42 --duration P1H --comment-file ./worklog.txt --dry-run
+tracker-cli worklogs delete BTB-123 42 --confirm
 tracker-cli transitions BTB-123 --json
 tracker-cli status BTB-123 review --resolution fixed
 tracker-cli --format table search --queue BTB --limit 20
@@ -132,6 +137,11 @@ import {
   uploadTemporaryAttachment,
   downloadAttachment,
   deleteAttachment,
+  listWorklogs,
+  searchWorklogs,
+  addWorklog,
+  editWorklog,
+  deleteWorklog,
 } from "tracker-cli";
 
 await loadTrackerEnv();
@@ -168,7 +178,22 @@ const downloaded = await downloadAttachment("BTB-123", "42", {
   dir: "./downloads",
 });
 await deleteAttachment("BTB-123", "42");
+const worklogs = await listWorklogs("BTB-123", { limit: 20 });
+const searchedWorklogs = await searchWorklogs({ createdBy: "alice" });
+const addedWorklog = await addWorklog("BTB-123", {
+  start: "2026-01-01T09:00:00+0300",
+  duration: "PT2H",
+  comment: "Investigation",
+});
+await editWorklog("BTB-123", "42", { duration: "P1H" });
+await deleteWorklog("BTB-123", "42");
 ```
+
+Worklog timestamps use extended ISO calendar datetimes; starts require `Z` or a
+numeric timezone (`+0300` or `+03:00`), while search bounds may omit one.
+Durations preserve their exact ISO-8601 spelling and must be positive and
+non-zero; week durations such as `P6W` remain six ISO calendar weeks and are
+not converted to business-day or hour totals.
 
 `getIssue` returns filtered Tracker JSON. Structured search defaults to
 unresolved issues; use `query` for raw TQL and `closed: true` for resolved

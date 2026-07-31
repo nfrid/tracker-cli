@@ -88,6 +88,19 @@ describe("public API", () => {
 		expect(typeof api.deleteAttachment).toBe("function");
 	});
 
+	test("exports the Phase 12 worklog resource", () => {
+		expect(typeof api.buildListWorklogsRequest).toBe("function");
+		expect(typeof api.buildSearchWorklogsRequest).toBe("function");
+		expect(typeof api.buildAddWorklogRequest).toBe("function");
+		expect(typeof api.buildEditWorklogRequest).toBe("function");
+		expect(typeof api.buildDeleteWorklogRequest).toBe("function");
+		expect(typeof api.listWorklogs).toBe("function");
+		expect(typeof api.searchWorklogs).toBe("function");
+		expect(typeof api.addWorklog).toBe("function");
+		expect(typeof api.editWorklog).toBe("function");
+		expect(typeof api.deleteWorklog).toBe("function");
+	});
+
 	test("exports the Phase 10 comment resource", () => {
 		expect(typeof buildListCommentsRequest).toBe("function");
 		expect(typeof buildAddCommentRequest).toBe("function");
