@@ -8,7 +8,10 @@ import {
 } from "./cli/format.ts";
 import { redactSecrets } from "./cli/output.ts";
 import { registerResourceCommand } from "./cli/register.ts";
-import { attachmentsCommand } from "./commands/attachments.ts";
+import {
+	registerAttachmentsCommands,
+	validateAttachmentCliArgs,
+} from "./commands/attachments.ts";
 import {
 	commentsCommand,
 	registerCommentsCommands,
@@ -306,29 +309,7 @@ Environment:
 			},
 		);
 
-	program
-		.command(`${attachmentsCommand.name} <issue-key>`)
-		.description(attachmentsCommand.description);
-	addOutputOptions(program.commands.at(-1) as CommanderCommand);
-	(program.commands.at(-1) as CommanderCommand)
-		.option(
-			"--dir <path>",
-			"directory to write files into; defaults to a temp dir",
-		)
-		.option("--json", "write a versioned JSON envelope")
-		.action(
-			async (issueKey: string, options: { dir?: string; json?: boolean }) => {
-				const json = options.json || program.opts().json === true;
-				await attachmentsCommand.run(
-					[
-						issueKey,
-						...(options.dir ? ["--dir", options.dir] : []),
-						...(json ? ["--json"] : []),
-					],
-					context,
-				);
-			},
-		);
+	registerAttachmentsCommands(program, context);
 
 	registerResourceCommand(
 		program,
@@ -538,6 +519,7 @@ export async function runCli(
 ): Promise<void> {
 	try {
 		validateOutputOptions(args);
+		if (!isHelpOrVersion(args)) validateAttachmentCliArgs(args);
 		const output = resolveOutputPreferences(args, context);
 		const resolvedContext: CommandContext = { ...context, output };
 		if (

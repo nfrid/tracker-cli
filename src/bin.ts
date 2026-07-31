@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 
+import { statSync } from "node:fs";
 import { writeCliJsonError } from "./cli/errors.ts";
 import {
 	formatCliError,
@@ -10,6 +11,7 @@ import {
 	runCli,
 	validateOutputOptions,
 } from "./cli.ts";
+import { validateAttachmentCliArgs } from "./commands/attachments.ts";
 import type { CommandContext } from "./commands/types.ts";
 import { loadTrackerEnv } from "./env.ts";
 import { CliError } from "./errors.ts";
@@ -37,7 +39,7 @@ export async function main(
 		return getCliExitCode(error);
 	}
 	try {
-		validateCommentsMutationPreflight(args);
+		validateMutationPreflight(args);
 	} catch (error) {
 		if (json) writeCliJsonError(streams, error);
 		else
@@ -50,7 +52,7 @@ export async function main(
 		if (
 			!isHelpOrVersion(args) &&
 			!isUpdateDryRun(args) &&
-			!isCommentsMutationDryRun(args)
+			!isMutationDryRun(args)
 		) {
 			await loadEnv();
 		}
@@ -83,7 +85,79 @@ export function isUpdateDryRun(args: string[]): boolean {
 	return getCliCommand(args) === "update" && args.includes("--dry-run");
 }
 
-/** Reject a live comments delete before .env loading or any handler work. */
+/** Resource mutation definitions used by preflight and future resource commands. */
+export const RESOURCE_MUTATION_TABLE = {
+	comments: new Set(["add", "edit", "delete"]),
+	attachments: new Set(["upload", "upload-temp", "delete"]),
+} as const;
+
+/** Reject malformed or unconfirmed mutations before .env loading or handlers. */
+export function validateMutationPreflight(args: string[]): void {
+	if (isHelpOrVersion(args)) return;
+	validateAttachmentCliArgs(args);
+	const command = getCliCommand(args);
+	if (command === "comments") {
+		validateCommentsMutationPreflight(args);
+		return;
+	}
+	if (command !== "attachments") return;
+	const positional = getPositionalAfterOptions(args);
+	const operation = positional[1];
+	if (
+		operation !== "upload" &&
+		operation !== "upload-temp" &&
+		operation !== "delete"
+	)
+		return;
+	if (operation === "upload" && positional[2] === undefined) {
+		throw missingAttachmentArgument("issue");
+	}
+	if (operation === "delete") {
+		if (positional[2] === undefined) throw missingAttachmentArgument("issue");
+		if (positional[3] === undefined) throw missingAttachmentArgument("file-id");
+		const confirmCount = countStandaloneFlag(args, "--confirm");
+		const dryRunCount = countStandaloneFlag(args, "--dry-run");
+		if (confirmCount > 1)
+			throw new CliError(
+				"--confirm may be supplied only once.",
+				1,
+				"INVALID_ARGUMENT",
+			);
+		if (dryRunCount > 1)
+			throw new CliError(
+				"--dry-run may be supplied only once.",
+				1,
+				"INVALID_ARGUMENT",
+			);
+		if (confirmCount === 0 && dryRunCount === 0) {
+			throw new CliError(
+				"--confirm is required for live attachment deletion.",
+				1,
+				"INVALID_ARGUMENT",
+			);
+		}
+	}
+	if (
+		(operation === "upload" || operation === "upload-temp") &&
+		!hasOptionValue(args, "--file")
+	) {
+		throw new CliError("Missing value for --file.", 1, "INVALID_ARGUMENT");
+	}
+	if (operation === "upload" || operation === "upload-temp") {
+		const file = readOptionValue(args, "--file");
+		try {
+			if (!file || !statSync(file).isFile()) throw new Error();
+		} catch {
+			throw new CliError(
+				"Attachment --file must resolve to a regular file.",
+				1,
+				"INVALID_ARGUMENT",
+			);
+		}
+	}
+}
+
+/** Backwards-compatible comments-only preflight export. */
 export function validateCommentsMutationPreflight(args: string[]): void {
 	if (isHelpOrVersion(args) || getCliCommand(args) !== "comments") return;
 	const positional = getPositionalAfterOptions(args);
@@ -119,6 +193,35 @@ export function validateCommentsMutationPreflight(args: string[]): void {
 	}
 }
 
+function missingAttachmentArgument(name: "issue" | "file-id"): CliError {
+	return new CliError(
+		`missing required argument '${name}' (attachments operation arguments)`,
+		1,
+		"INVALID_ARGUMENT",
+	);
+}
+
+function readOptionValue(args: string[], name: string): string | undefined {
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === name) return args[index + 1];
+		if (arg?.startsWith(`${name}=`)) return arg.slice(name.length + 1);
+	}
+	return undefined;
+}
+
+function hasOptionValue(args: string[], name: string): boolean {
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === name)
+			return (
+				args[index + 1] !== undefined && !args[index + 1]?.startsWith("--")
+			);
+		if (arg?.startsWith(`${name}=`)) return arg.length > name.length + 1;
+	}
+	return false;
+}
+
 function missingDeleteArgument(name: "issue" | "comment-id"): CliError {
 	return new CliError(
 		`missing required argument '${name}' (comments delete <issue> <comment-id> [options])`,
@@ -127,7 +230,22 @@ function missingDeleteArgument(name: "issue" | "comment-id"): CliError {
 	);
 }
 
-/** Skip .env loading only for a genuine comments mutation dry-run flag. */
+/** Skip .env loading only for a genuine resource mutation dry-run flag. */
+export function isMutationDryRun(args: string[]): boolean {
+	if (isUpdateDryRun(args)) return true;
+	if (isCommentsMutationDryRun(args)) return true;
+	if (getCliCommand(args) !== "attachments") return false;
+	const positional = getPositionalAfterOptions(args);
+	if (!RESOURCE_MUTATION_TABLE.attachments.has(positional[1] as never))
+		return false;
+	return hasStandaloneFlag(args, "--dry-run");
+}
+
+export function isAttachmentsMutationDryRun(args: string[]): boolean {
+	return getCliCommand(args) === "attachments" && isMutationDryRun(args);
+}
+
+/** Preserve the Phase 10 public alias and its exact argument semantics. */
 export function isCommentsMutationDryRun(args: string[]): boolean {
 	if (getCliCommand(args) !== "comments") return false;
 	const positional = getPositionalAfterOptions(args);
@@ -154,6 +272,10 @@ export function isCommentsMutationDryRun(args: string[]): boolean {
 		if (arg === "--dry-run") return true;
 	}
 	return false;
+}
+
+function hasStandaloneFlag(args: string[], target: string): boolean {
+	return countStandaloneFlag(args, target) > 0;
 }
 
 function countStandaloneFlag(args: string[], target: string): number {
@@ -207,6 +329,8 @@ const PRE_FLIGHT_VALUE_OPTIONS = new Set([
 	"--text-file",
 	"--markup-type",
 	"--attachment-id",
+	"--file",
+	"--filename",
 ]);
 
 function getPositionalAfterOptions(args: string[]): string[] {

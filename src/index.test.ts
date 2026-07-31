@@ -77,6 +77,17 @@ describe("public API", () => {
 		expect(typeof setIssueStatus).toBe("function");
 	});
 
+	test("exports the Phase 11 attachment resource", () => {
+		expect(typeof api.buildListAttachmentsRequest).toBe("function");
+		expect(typeof api.buildUploadAttachmentRequest).toBe("function");
+		expect(typeof api.buildUploadTemporaryAttachmentRequest).toBe("function");
+		expect(typeof api.listAttachments).toBe("function");
+		expect(typeof api.uploadAttachment).toBe("function");
+		expect(typeof api.uploadTemporaryAttachment).toBe("function");
+		expect(typeof api.downloadAttachment).toBe("function");
+		expect(typeof api.deleteAttachment).toBe("function");
+	});
+
 	test("exports the Phase 10 comment resource", () => {
 		expect(typeof buildListCommentsRequest).toBe("function");
 		expect(typeof buildAddCommentRequest).toBe("function");
