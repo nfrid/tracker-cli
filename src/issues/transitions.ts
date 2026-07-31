@@ -137,17 +137,26 @@ export function buildTransitionBody(
 	resolution?: TransitionBodyInput,
 ): JsonObject | undefined {
 	if (resolution === undefined) return undefined;
-	if (typeof resolution !== "string") {
-		if (!isObjectLike(resolution) || typeof resolution.key !== "string") {
-			throw invalidArgument("Resolution must include a string key.");
+	try {
+		if (typeof resolution !== "string") {
+			if (
+				!isPlainRecord(resolution) ||
+				!Object.hasOwn(resolution, "key") ||
+				typeof resolution.key !== "string"
+			) {
+				throw invalidArgument("Resolution must include a string key.");
+			}
+			resolution = resolution.key;
 		}
-		resolution = resolution.key;
+		return {
+			resolution: {
+				key: normalizeWorkflowString(resolution, "Resolution key"),
+			},
+		};
+	} catch (error) {
+		if (error instanceof CliError) throw error;
+		throw invalidArgument("Resolution must include a string key.");
 	}
-	return {
-		resolution: {
-			key: normalizeWorkflowString(resolution, "Resolution key"),
-		},
-	};
 }
 
 /** Build the exact Tracker execute request without performing I/O. */
@@ -203,6 +212,10 @@ export async function setIssueStatus(
 			true,
 		);
 		const transition = selectTransition(transitions, canonicalTarget);
+		const transitionId = normalizeWorkflowString(
+			transition.id,
+			"Transition ID",
+		);
 
 		let resolutions: TrackerResolution[] | undefined;
 		let selectedResolution: TrackerResolution | undefined;
@@ -225,7 +238,7 @@ export async function setIssueStatus(
 		try {
 			const result = await validated.client.executeTransition(
 				normalizedKey,
-				transition.id,
+				transitionId,
 				body,
 				validated.controls,
 			);
@@ -253,10 +266,42 @@ export async function setIssueStatus(
 
 export function isResolutionRequiredResponse(responseBody: string): boolean {
 	if (typeof responseBody !== "string") return false;
-	return (
-		/resolution/i.test(responseBody) &&
-		/(?:required|missing|обязател|не\s+указан)/i.test(responseBody)
+	const text = responseBody.trim();
+	if (text.length === 0) return false;
+
+	if (text.startsWith("{") || text.startsWith("[")) {
+		try {
+			return hasResolutionRequiredContext(JSON.parse(text));
+		} catch {
+			return false;
+		}
+	}
+	return hasResolutionRequiredPhrase(text);
+}
+
+function hasResolutionRequiredContext(value: unknown, field?: string): boolean {
+	if (typeof value === "string") {
+		return hasResolutionRequiredPhrase(field ? `${field}: ${value}` : value);
+	}
+	if (Array.isArray(value))
+		return value.some((item) => hasResolutionRequiredContext(item));
+	if (!isPlainRecord(value)) return false;
+	return Object.entries(value).some(([key, item]) =>
+		hasResolutionRequiredContext(item, key),
 	);
+}
+
+function hasResolutionRequiredPhrase(value: string): boolean {
+	const text = value.replaceAll(/\s+/g, " ").trim();
+	if (!/resolution/i.test(text)) return false;
+	if (
+		/(?:resolution[\s\S]{0,40}(?:is\s+)?not\s+(?:required|missing)|(?:is\s+)?not\s+(?:required|missing)[\s\S]{0,40}resolution)/i.test(
+			text,
+		)
+	) {
+		return false;
+	}
+	return /(?:required|missing|обязател|не\s+указан)/i.test(text);
 }
 
 type PreparedWorkflow = {
@@ -418,9 +463,11 @@ function parseTransitions(
 	fromClient: boolean,
 ): TrackerTransition[] {
 	const parsed = transitionsResponseSchema.safeParse(value);
-	if (parsed.success) return parsed.data;
-	if (fromClient) throw invalidTrackerResponse();
-	throw invalidArgument("Transitions must be an array of valid transitions.");
+	if (!parsed.success) {
+		if (fromClient) throw invalidTrackerResponse();
+		throw invalidArgument("Transitions must be an array of valid transitions.");
+	}
+	return sanitizeTransitions(parsed.data, fromClient);
 }
 
 function parseResolutions(
@@ -428,16 +475,58 @@ function parseResolutions(
 	fromClient: boolean,
 ): TrackerResolution[] {
 	const parsed = resolutionsResponseSchema.safeParse(value);
-	if (parsed.success) return parsed.data;
-	if (fromClient) throw invalidTrackerResponse();
-	throw invalidArgument("Resolutions must be an array of valid resolutions.");
+	if (!parsed.success) {
+		if (fromClient) throw invalidTrackerResponse();
+		throw invalidArgument("Resolutions must be an array of valid resolutions.");
+	}
+	return sanitizeResolutions(parsed.data, fromClient);
 }
 
 function parseExecutionResponse(value: unknown): TransitionExecutionResponse {
 	const parsed = executeTransitionResponseSchema.safeParse(value);
-	if (parsed.success) return parsed.data;
-	if (value === undefined) return undefined;
-	throw invalidTrackerResponse();
+	if (!parsed.success) {
+		if (value === undefined) return undefined;
+		throw invalidTrackerResponse();
+	}
+	if (Array.isArray(parsed.data)) return sanitizeTransitions(parsed.data, true);
+	return parsed.data;
+}
+
+function sanitizeTransitions(
+	transitions: TrackerTransition[],
+	fromClient: boolean,
+): TrackerTransition[] {
+	try {
+		return transitions.map((transition) => ({
+			...transition,
+			id: normalizeWorkflowString(transition.id, "Transition ID"),
+			to: {
+				...transition.to,
+				key: normalizeWorkflowString(transition.to.key, "Transition status"),
+			},
+		}));
+	} catch (error) {
+		if (fromClient) throw invalidTrackerResponse();
+		if (error instanceof CliError) throw error;
+		throw invalidArgument("Transitions contain invalid values.");
+	}
+}
+
+function sanitizeResolutions(
+	resolutions: TrackerResolution[],
+	fromClient: boolean,
+): TrackerResolution[] {
+	try {
+		return resolutions.map((resolution) => ({
+			...resolution,
+			key: normalizeWorkflowString(resolution.key, "Resolution key"),
+			name: normalizeWorkflowString(resolution.name, "Resolution name"),
+		}));
+	} catch (error) {
+		if (fromClient) throw invalidTrackerResponse();
+		if (error instanceof CliError) throw error;
+		throw invalidArgument("Resolutions contain invalid values.");
+	}
 }
 
 function invalidTrackerResponse(): TrackerApiError {

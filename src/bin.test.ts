@@ -246,6 +246,29 @@ describe("bin JSON and human error routing", () => {
 		expect(result.stdout.match(/"schemaVersion"/g)).toHaveLength(1);
 		expect(result.stderr).toBe("");
 	});
+
+	test("routes workflow argument errors without contacting status mutations", async () => {
+		for (const args of [
+			["--json", "transitions"],
+			["--json", "status", "BTB-1"],
+			["--json", "status", "BTB-1", "open", "--resolution"],
+			["--json", "status", "BTB-1", "open", "--status-map", "not-json"],
+		]) {
+			const result = await runBin(args, {
+				YANDEX_TRACKER_BASE_URL: "http://127.0.0.1:9/v2",
+				YANDEX_TRACKER_ORG_ID: "org-1",
+				YANDEX_TRACKER_TOKEN: "token",
+			});
+			expect(result.exitCode).not.toBe(0);
+			expect(JSON.parse(result.stdout)).toMatchObject({
+				schemaVersion: 1,
+				ok: false,
+				error: { code: "INVALID_ARGUMENT" },
+			});
+			expect(result.stdout.match(/"schemaVersion"/g)).toHaveLength(1);
+			expect(result.stderr).toBe("");
+		}
+	});
 });
 
 async function runBin(

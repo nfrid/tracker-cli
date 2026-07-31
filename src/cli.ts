@@ -245,8 +245,8 @@ Environment:
 						target,
 						...(options.resolution === undefined
 							? []
-							: ["--resolution", options.resolution]),
-						...(statusMap === undefined ? [] : ["--status-map", statusMap]),
+							: [`--resolution=${options.resolution}`]),
+						...(statusMap === undefined ? [] : [`--status-map=${statusMap}`]),
 						...(json ? ["--json"] : []),
 					],
 					context,

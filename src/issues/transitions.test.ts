@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import type { TrackerConfig } from "../config.ts";
 import { CliError } from "../errors.ts";
 import { TrackerApiError } from "../tracker/client.ts";
 import type {
@@ -8,6 +9,7 @@ import type {
 import {
 	buildTransitionBody,
 	buildTransitionRequest,
+	isResolutionRequiredResponse,
 	listTransitions,
 	resolveStatusTarget,
 	selectResolution,
@@ -26,11 +28,24 @@ const fixedResolution: TrackerResolution = {
 	key: "fixed",
 	name: "Fixed",
 };
+const workflowConfig: TrackerConfig = {
+	authType: "oauth",
+	baseUrl: "https://tracker.example/v2",
+	orgId: "org",
+	token: "token",
+};
+const originalFetch = globalThis.fetch;
+
+afterEach(() => {
+	globalThis.fetch = originalFetch;
+});
 
 function workflowClient(
 	execute: (...args: unknown[]) => Promise<unknown> = async () => [
 		readyTransition,
 	],
+	transitions: TrackerTransition[] = [readyTransition],
+	resolutions: TrackerResolution[] = [fixedResolution],
 ): { events: unknown[][]; client: WorkflowClient } {
 	const events: unknown[][] = [];
 	return {
@@ -38,11 +53,11 @@ function workflowClient(
 		client: {
 			getTransitions: async (...args: unknown[]) => {
 				events.push(["transitions", ...args]);
-				return [readyTransition];
+				return transitions;
 			},
 			getResolutions: async (...args: unknown[]) => {
 				events.push(["resolutions", ...args]);
-				return [fixedResolution];
+				return resolutions;
 			},
 			executeTransition: async (...args: unknown[]) => {
 				events.push(["execute", ...args]);
@@ -58,6 +73,33 @@ describe("workflow helpers", () => {
 			resolveStatusTarget(" review ", { review: "ready", ready: "closed" }),
 		).toBe("ready");
 		expect(resolveStatusTarget("Ready", { ready: "closed" })).toBe("Ready");
+	});
+
+	test("detects only nearby explicit resolution requirements", () => {
+		for (const [body, expected] of [
+			['{"message":"resolution is required"}', true],
+			['{"message":"resolution is missing"}', true],
+			['{"message":"resolution не указан"}', true],
+			['{"resolution":"fixed","comment":"required"}', false],
+			['{"message":"resolution not required"}', false],
+			['{"message":"resolution is not missing"}', false],
+		] as const) {
+			expect(isResolutionRequiredResponse(body)).toBe(expected);
+		}
+	});
+
+	test("rejects custom-prototype transition bodies but accepts null-prototype bodies", () => {
+		const inherited = Object.create({ key: "fixed" });
+		expect(() => buildTransitionBody(inherited)).toThrow(CliError);
+		class Resolution {
+			key = "fixed";
+		}
+		expect(() => buildTransitionBody(new Resolution())).toThrow(CliError);
+		const safe = Object.create(null) as { key: string };
+		safe.key = "fixed";
+		expect(buildTransitionBody(safe)).toEqual({
+			resolution: { key: "fixed" },
+		});
 	});
 
 	test("selects exact transition keys and builds encoded request bodies", () => {
@@ -125,6 +167,40 @@ describe("workflow helpers", () => {
 		]);
 	});
 
+	test("rejects unsafe API transition and resolution values before POST", async () => {
+		for (const transitions of [
+			[{ ...readyTransition, id: "\u0000" }],
+			[{ ...readyTransition, to: { ...readyTransition.to, key: "\ud800" } }],
+		] as TrackerTransition[][]) {
+			const { client, events } = workflowClient(
+				async () => [readyTransition],
+				transitions,
+			);
+			await expect(
+				setIssueStatus("BTB-1", "ready", { client }),
+			).rejects.toMatchObject({
+				code: "INVALID_RESPONSE",
+			});
+			expect(events.map(([name]) => name)).toEqual(["transitions"]);
+		}
+		const unsafeResolution: TrackerResolution = {
+			...fixedResolution,
+			name: "\u0000",
+		};
+		const { client, events } = workflowClient(
+			async () => [readyTransition],
+			[readyTransition],
+			[unsafeResolution],
+		);
+		await expect(
+			setIssueStatus("BTB-1", "ready", { client, resolution: "fixed" }),
+		).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+		expect(events.map(([name]) => name)).toEqual([
+			"transitions",
+			"resolutions",
+		]);
+	});
+
 	test("executes once without a resolution and normalizes malformed client data", async () => {
 		const { client, events } = workflowClient(async () => undefined);
 		await expect(
@@ -139,6 +215,70 @@ describe("workflow helpers", () => {
 			code: "INVALID_RESPONSE",
 			status: 200,
 		});
+	});
+
+	test("does not retry an execute POST and maps timeout and abort controls", async () => {
+		let calls = 0;
+		globalThis.fetch = (async (
+			_input: string | URL | Request,
+			_init?: RequestInit,
+		) => {
+			calls += 1;
+			if (calls === 1) {
+				return Response.json([
+					{ id: "transition/1", to: { id: 7, key: "ready" } },
+				]);
+			}
+			return new Response("retry", {
+				status: 429,
+				headers: { "Retry-After": "0" },
+			});
+		}) as unknown as typeof fetch;
+		await expect(
+			setIssueStatus("BTB-1", "ready", {
+				config: workflowConfig,
+				maxRetries: 5,
+			}),
+		).rejects.toMatchObject({ status: 429 });
+		expect(calls).toBe(2);
+
+		calls = 0;
+		globalThis.fetch = (async () => {
+			calls += 1;
+			if (calls === 1) {
+				return Response.json([
+					{ id: "transition/1", to: { id: 7, key: "ready" } },
+				]);
+			}
+			return new Promise<Response>(() => {});
+		}) as unknown as typeof fetch;
+		await expect(
+			setIssueStatus("BTB-1", "ready", {
+				config: workflowConfig,
+				timeoutMs: 5,
+			}),
+		).rejects.toMatchObject({ code: "TIMEOUT" });
+		expect(calls).toBe(2);
+
+		calls = 0;
+		globalThis.fetch = (async () => {
+			calls += 1;
+			if (calls === 1) {
+				return Response.json([
+					{ id: "transition/1", to: { id: 7, key: "ready" } },
+				]);
+			}
+			return new Promise<Response>(() => {});
+		}) as unknown as typeof fetch;
+		const controller = new AbortController();
+		const pending = setIssueStatus("BTB-1", "ready", {
+			config: workflowConfig,
+			signal: controller.signal,
+		});
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		controller.abort();
+		await expect(pending).rejects.toMatchObject({ code: "ABORTED" });
+		expect(calls).toBe(2);
 	});
 
 	test("only treats an explicit required-resolution 422 specially", async () => {
