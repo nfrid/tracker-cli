@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import * as api from "./index.ts";
+import { buildSearchRequest, countIssues, searchIssues } from "./index.ts";
 
 const establishedFunctionExports = [
 	"downloadIssueAttachments",
@@ -10,11 +11,6 @@ const establishedFunctionExports = [
 ] as const;
 
 const establishedClassExports = ["TrackerApiError", "TrackerClient"] as const;
-const searchFunctionExports = [
-	"buildSearchRequest",
-	"searchIssues",
-	"countIssues",
-] as const;
 
 describe("public API", () => {
 	test("keeps established function exports available", () => {
@@ -30,8 +26,8 @@ describe("public API", () => {
 	});
 
 	test("exports the Phase 4 search functions", () => {
-		for (const name of searchFunctionExports) {
-			expect(typeof api[name]).toBe("function");
-		}
+		expect(typeof buildSearchRequest).toBe("function");
+		expect(typeof searchIssues).toBe("function");
+		expect(typeof countIssues).toBe("function");
 	});
 });
