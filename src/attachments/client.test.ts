@@ -92,6 +92,39 @@ describe("official attachment service", () => {
 		}
 	});
 
+	test("normalizes schema, HTTP, redaction, and abort failures", async () => {
+		const original = globalThis.fetch;
+		try {
+			globalThis.fetch = (async (
+				_input: string | URL | Request,
+				_init?: RequestInit,
+			) => Response.json({ bad: true })) as unknown as typeof fetch;
+			await expect(listAttachments("I", { config })).rejects.toThrow(
+				"invalid response",
+			);
+			for (const status of [401, 422]) {
+				globalThis.fetch = (async () =>
+					new Response("token-value", { status })) as unknown as typeof fetch;
+				const failure = await listAttachments("I", { config }).then(
+					() => ({ responseBody: "" }),
+					(error: unknown) => error as { responseBody?: string },
+				);
+				expect(failure.responseBody).not.toContain("token-value");
+			}
+			const controller = new AbortController();
+			globalThis.fetch = (() =>
+				new Promise<Response>(() => undefined)) as unknown as typeof fetch;
+			const pending = listAttachments("I", {
+				config,
+				signal: controller.signal,
+			});
+			controller.abort();
+			await expect(pending).rejects.toThrow();
+		} finally {
+			globalThis.fetch = original;
+		}
+	});
+
 	test("never retries upload or delete mutations", async () => {
 		const original = globalThis.fetch;
 		try {
