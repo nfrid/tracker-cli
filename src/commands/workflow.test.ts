@@ -257,6 +257,7 @@ describe("workflow commands", () => {
 	test("maps narrow resolution-required 422s and redacts one JSON document", async () => {
 		for (const [body, code, resolutions] of [
 			['{"message":"resolution is required"}', "INVALID_TRANSITION", true],
+			["resolution обязателен", "INVALID_TRANSITION", true],
 			['{"message":"resolution не указан"}', "INVALID_TRANSITION", true],
 			[
 				'{"field":"resolution","message":"is required"}',
@@ -264,11 +265,22 @@ describe("workflow commands", () => {
 				true,
 			],
 			['{"path":"resolution","error":"missing"}', "INVALID_TRANSITION", true],
+			["resolution обязательна", "INVALID_TRANSITION", true],
 			[
 				'[{"field":"resolution","reason":"не указан"}]',
 				"INVALID_TRANSITION",
 				true,
 			],
+			[
+				'{"field":"resolution","message":"optional"}',
+				"VALIDATION_ERROR",
+				false,
+			],
+			["resolution isn't required", "VALIDATION_ERROR", false],
+			["resolution is not missing", "VALIDATION_ERROR", false],
+			["resolution not mandatory", "VALIDATION_ERROR", false],
+			["resolution не обязательна", "VALIDATION_ERROR", false],
+			["resolution не требуется", "VALIDATION_ERROR", false],
 			[
 				'{"field":"resolution","message":"not required"}',
 				"VALIDATION_ERROR",
