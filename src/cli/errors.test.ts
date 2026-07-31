@@ -122,6 +122,42 @@ describe("JSON CLI error contract", () => {
 		);
 	});
 
+	test("redacts padded configured and encoded values in success and errors", () => {
+		const previous = [
+			Bun.env.YANDEX_TRACKER_TOKEN,
+			Bun.env.YANDEX_TRACKER_ORG_ID,
+			Bun.env.YANDEX_TRACKER_CLOUD_ORG_ID,
+		];
+		Bun.env.YANDEX_TRACKER_TOKEN = "  padded/token  ";
+		Bun.env.YANDEX_TRACKER_ORG_ID = " org/one ";
+		Bun.env.YANDEX_TRACKER_CLOUD_ORG_ID = " cloud two ";
+		const output = createOutput();
+		writeJsonSuccess(output.context, {
+			ordinary: "keep",
+			value:
+				"padded/token org/one cloud two padded%2Ftoken org%2Fone cloud%20two",
+		});
+		writeCliJsonError(
+			output.context,
+			new CliError("ordinary padded/token org/one cloud two"),
+		);
+		expect(output.stdout()).toContain("keep");
+		expect(output.stdout()).not.toContain("padded/token");
+		expect(output.stdout()).not.toContain("org/one");
+		expect(output.stdout()).not.toContain("cloud two");
+		expect(output.stdout()).not.toContain("padded%2Ftoken");
+		expect(output.stdout()).not.toContain("org%2Fone");
+		expect(output.stdout()).not.toContain("cloud%20two");
+		for (const [key, value] of [
+			["YANDEX_TRACKER_TOKEN", previous[0]],
+			["YANDEX_TRACKER_ORG_ID", previous[1]],
+			["YANDEX_TRACKER_CLOUD_ORG_ID", previous[2]],
+		] as const) {
+			if (value === undefined) delete Bun.env[key];
+			else Bun.env[key] = value;
+		}
+	});
+
 	test("normalizes cycles and BigInt without partial output", () => {
 		const output = createOutput();
 		const cycle: Record<string, unknown> = {};
