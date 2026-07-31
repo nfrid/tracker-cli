@@ -13,7 +13,7 @@ export async function main(
 ): Promise<number> {
 	const json = isJsonMode(args);
 	try {
-		await loadEnv();
+		if (!isUpdateDryRun(args)) await loadEnv();
 	} catch (error) {
 		const configError = new CliError(
 			"Tracker configuration is invalid",
@@ -31,6 +31,13 @@ export async function main(
 		if (!json) streams.stderr.write(`${formatCliError(error)}\n`);
 		return getCliExitCode(error);
 	}
+}
+
+function isUpdateDryRun(args: string[]): boolean {
+	return (
+		args.includes("--dry-run") &&
+		args.some((arg) => arg === "update" || arg.startsWith("update="))
+	);
 }
 
 if (import.meta.main) process.exit(await main(Bun.argv.slice(2)));

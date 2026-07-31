@@ -3,9 +3,11 @@ import * as api from "./index.ts";
 import {
 	buildCreateRequest,
 	buildSearchRequest,
+	buildUpdateRequest,
 	countIssues,
 	createIssue,
 	searchIssues,
+	updateIssue,
 } from "./index.ts";
 
 const establishedFunctionExports = [
@@ -40,5 +42,10 @@ describe("public API", () => {
 	test("exports the Phase 5 create functions", () => {
 		expect(typeof buildCreateRequest).toBe("function");
 		expect(typeof createIssue).toBe("function");
+	});
+
+	test("exports the Phase 6 update functions", () => {
+		expect(typeof buildUpdateRequest).toBe("function");
+		expect(typeof updateIssue).toBe("function");
 	});
 });

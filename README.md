@@ -45,6 +45,8 @@ tracker-cli search --query 'Queue: BTB OR Status: Open' --fields key,summary
 tracker-cli search --queue BTB --count
 tracker-cli create --summary "Investigate alert" --queue BTB --tag triage
 tracker-cli create --summary "Preview issue" --field estimate:=3 --dry-run --json
+tracker-cli update BTB-123 --summary "Updated alert" --tag triage
+tracker-cli update BTB-123 --unset assignee --clear-tags --dry-run
 ```
 
 Success responses have the shape `{ "schemaVersion": 1, "ok": true, "data": ... }`;
@@ -95,6 +97,8 @@ import {
   countIssues,
   buildCreateRequest,
   createIssue,
+  buildUpdateRequest,
+  updateIssue,
 } from "tracker-cli";
 
 await loadTrackerEnv();
@@ -106,6 +110,11 @@ const openIssues = await searchIssues({ queue: "BTB", limit: 20 });
 const issueCount = await countIssues({ queue: "BTB", status: "Open" });
 const request = buildCreateRequest({ summary: "New issue", queue: "BTB" });
 const created = await createIssue({ summary: "New issue", queue: "BTB" });
+const updateRequest = buildUpdateRequest("BTB-123", {
+  summary: "Updated summary",
+  unset: ["assignee"],
+});
+const updated = await updateIssue("BTB-123", { summary: "Updated summary" });
 ```
 
 `getIssue` returns filtered Tracker JSON. Structured search defaults to

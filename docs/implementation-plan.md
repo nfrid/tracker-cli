@@ -149,6 +149,8 @@ HTTP request.
 
 ### Phase 6: Update
 
+Status: complete.
+
 Add typed updates, generic fields, description files, and dry runs. Reject an
 empty update. Model clearing explicitly:
 
@@ -159,6 +161,10 @@ tracker-cli update BTB-123 --clear-tags
 ```
 
 Reject attempts to set and clear the same field in one invocation.
+
+Acceptance criteria completed: pure PATCH request building, typed/generic
+precedence, explicit clearing and collision validation, dry-run output without
+configuration or network access, and live mutation error/timeout handling.
 
 ### Phase 7: Transitions and status
 
