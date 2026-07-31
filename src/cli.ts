@@ -7,6 +7,7 @@ import { createCommand } from "./commands/create.ts";
 import { issueCommand } from "./commands/issue.ts";
 import { searchCommand } from "./commands/search.ts";
 import type { CommandContext } from "./commands/types.ts";
+import { updateCommand } from "./commands/update.ts";
 import { CliError } from "./errors.ts";
 import { styles } from "./styles.ts";
 import { TrackerApiError } from "./tracker/client.ts";
@@ -136,6 +137,77 @@ Environment:
 		);
 
 	program
+		.command(`${updateCommand.name} <issue-key>`)
+		.description(updateCommand.description)
+		.option("--summary <text>", "new issue summary")
+		.option("--description <text>", "new issue description")
+		.option(
+			"--description-file <path>",
+			"read the issue description from a UTF-8 file",
+		)
+		.option("--queue <key>", "issue queue")
+		.option("--type <key>", "issue type")
+		.option("--priority <key>", "issue priority")
+		.option("--assignee <login>", "issue assignee")
+		.option("--parent <issue-key>", "parent issue key")
+		.option("--sprint <key>", "issue sprint")
+		.option(
+			"--tag <tag>",
+			"repeatable issue tag",
+			(value: string, previous: string[] = []) => [...previous, value],
+			[],
+		)
+		.option(
+			"--field <key=value|key:=json>",
+			"repeatable generic issue field",
+			(value: string, previous: string[] = []) => [...previous, value],
+			[],
+		)
+		.option(
+			"--unset <assignee|sprint>",
+			"clear an issue field",
+			(value: string, previous: string[] = []) => [...previous, value],
+			[],
+		)
+		.option(
+			"--clear-tags",
+			"clear all issue tags",
+			(_value: string, previous: number = 0) => previous + 1,
+			0,
+		)
+		.option("--dry-run", "print the request without contacting Tracker")
+		.option("--json", "write a versioned JSON envelope")
+		.action(
+			async (
+				issueKey: string,
+				options: {
+					summary?: string;
+					description?: string;
+					descriptionFile?: string;
+					queue?: string;
+					type?: string;
+					priority?: string;
+					assignee?: string;
+					parent?: string;
+					sprint?: string;
+					tag?: string[];
+					field?: string[];
+					unset?: string[];
+					clearTags?: number;
+					dryRun?: boolean;
+					json?: boolean;
+				},
+			) => {
+				const globalOptions = program.opts() as {
+					json?: boolean;
+					queue?: string;
+				};
+				const args = updateCommandArgs(issueKey, options, globalOptions);
+				await updateCommand.run(args, context);
+			},
+		);
+
+	program
 		.command(searchCommand.name)
 		.description(searchCommand.description)
 		.option("--query <tql>", "raw Tracker query")
@@ -256,6 +328,53 @@ function createCommandArgs(
 	return args;
 }
 
+function updateCommandArgs(
+	issueKey: string,
+	options: {
+		summary?: string;
+		description?: string;
+		descriptionFile?: string;
+		queue?: string;
+		type?: string;
+		priority?: string;
+		assignee?: string;
+		parent?: string;
+		sprint?: string;
+		tag?: string[];
+		field?: string[];
+		unset?: string[];
+		clearTags?: number;
+		dryRun?: boolean;
+		json?: boolean;
+	},
+	globalOptions: { json?: boolean; queue?: string },
+): string[] {
+	const args = [issueKey];
+	const values: Array<[string, string | undefined]> = [
+		["summary", options.summary],
+		["description", options.description],
+		["description-file", options.descriptionFile],
+		["queue", options.queue ?? globalOptions.queue],
+		["type", options.type],
+		["priority", options.priority],
+		["assignee", options.assignee],
+		["parent", options.parent],
+		["sprint", options.sprint],
+	];
+	for (const [name, value] of values) {
+		if (value !== undefined) args.push(`--${name}=${value}`);
+	}
+	for (const tag of options.tag ?? []) args.push(`--tag=${tag}`);
+	for (const field of options.field ?? []) args.push(`--field=${field}`);
+	for (const field of options.unset ?? []) args.push(`--unset=${field}`);
+	for (let index = 0; index < (options.clearTags ?? 0); index += 1) {
+		args.push("--clear-tags");
+	}
+	if (options.dryRun) args.push("--dry-run");
+	if (options.json || globalOptions.json) args.push("--json");
+	return args;
+}
+
 function searchCommandArgs(
 	options: {
 		query?: string;
@@ -348,7 +467,7 @@ export async function runCli(
 			(isBareConfigInvocation(args) || !hasCommand(args))
 		) {
 			throw new CliError(
-				"A command is required (issue, attachments, or config operation)",
+				"A command is required (issue, attachments, create, update, search, or config operation)",
 				1,
 				"INVALID_ARGUMENT",
 			);
@@ -375,6 +494,15 @@ export function isJsonMode(args: string[]): boolean {
 	return args.some((arg) => arg === "--json");
 }
 
+const CLI_COMMANDS = new Set([
+	"issue",
+	"attachments",
+	"search",
+	"create",
+	"update",
+	"config",
+]);
+
 const CLI_OPTIONS_WITH_VALUES = new Set([
 	"--queue",
 	"--board-id",
@@ -396,12 +524,16 @@ const CLI_OPTIONS_WITH_VALUES = new Set([
 	"--parent",
 	"--tag",
 	"--field",
+	"--unset",
 ]);
 
 function hasCommand(args: string[]): boolean {
-	return getPositionalArguments(args).some((arg) =>
-		["issue", "attachments", "search", "create", "config"].includes(arg),
-	);
+	return getCliCommand(args) !== undefined;
+}
+
+/** Return the command token after skipping option values. */
+export function getCliCommand(args: string[]): string | undefined {
+	return getPositionalArguments(args).find((arg) => CLI_COMMANDS.has(arg));
 }
 
 function isBareConfigInvocation(args: string[]): boolean {

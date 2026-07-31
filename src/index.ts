@@ -73,6 +73,16 @@ export {
 	searchIssues,
 } from "./issues/search.ts";
 export {
+	type BuiltUpdateRequest,
+	buildUpdateRequest,
+	normalizeUpdateIssueKey,
+	type UpdateClient,
+	type UpdateInput,
+	type UpdateOptions,
+	type UpdateUnsetField,
+	updateIssue,
+} from "./issues/update.ts";
+export {
 	TrackerApiError,
 	TrackerClient,
 	type TrackerRequestControls,
