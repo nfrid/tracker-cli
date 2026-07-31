@@ -494,6 +494,15 @@ export function isJsonMode(args: string[]): boolean {
 	return args.some((arg) => arg === "--json");
 }
 
+const CLI_COMMANDS = new Set([
+	"issue",
+	"attachments",
+	"search",
+	"create",
+	"update",
+	"config",
+]);
+
 const CLI_OPTIONS_WITH_VALUES = new Set([
 	"--queue",
 	"--board-id",
@@ -519,11 +528,12 @@ const CLI_OPTIONS_WITH_VALUES = new Set([
 ]);
 
 function hasCommand(args: string[]): boolean {
-	return getPositionalArguments(args).some((arg) =>
-		["issue", "attachments", "search", "create", "update", "config"].includes(
-			arg,
-		),
-	);
+	return getCliCommand(args) !== undefined;
+}
+
+/** Return the command token after skipping option values. */
+export function getCliCommand(args: string[]): string | undefined {
+	return getPositionalArguments(args).find((arg) => CLI_COMMANDS.has(arg));
 }
 
 function isBareConfigInvocation(args: string[]): boolean {

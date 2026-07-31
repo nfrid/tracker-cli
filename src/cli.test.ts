@@ -997,6 +997,333 @@ describe("runCli", () => {
 		});
 		expect(missingQueue.stderr()).toBe("");
 	});
+	test("runs update dry-runs in plain and all JSON positions without config or fetch", async () => {
+		const root = mkdtempSync(
+			join(process.env.TMPDIR ?? "/tmp", "tracker-cli-update-dry-"),
+		);
+		writeFileSync(join(root, ".tracker.json"), "not-json", "utf8");
+		let fetchCalls = 0;
+		globalThis.fetch = (async () => {
+			fetchCalls += 1;
+			return Response.json({});
+		}) as unknown as typeof fetch;
+		try {
+			for (const args of [
+				["update", "BTB-1", "--summary", "S", "--dry-run"],
+				["--json", "update", "BTB-1", "--summary", "S", "--dry-run"],
+				["update", "--json", "BTB-1", "--summary", "S", "--dry-run"],
+			]) {
+				const output = createOutput();
+				await runCli(args, {
+					...output.context,
+					config: { cwd: root, env: {} },
+				});
+				const document = JSON.parse(output.stdout());
+				if (args.includes("--json")) {
+					expect(document).toMatchObject({
+						schemaVersion: 1,
+						ok: true,
+						data: { method: "PATCH", path: "/issues/BTB-1" },
+					});
+				} else {
+					expect(document).toEqual({
+						method: "PATCH",
+						path: "/issues/BTB-1",
+						body: { summary: "S" },
+					});
+				}
+				expect(output.stderr()).toBe("");
+			}
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+		expect(fetchCalls).toBe(0);
+	});
+
+	test("reconstructs typed update values, generic precedence, and leading dashes", async () => {
+		const output = createOutput();
+		await runCli(
+			[
+				"update",
+				"BTB-1",
+				"--summary=--summary",
+				"--description=--description",
+				"--queue=--queue",
+				"--type=Type",
+				"--priority=Priority",
+				"--assignee=ada",
+				"--parent=BTB-2",
+				"--sprint=S1",
+				"--tag=--tag",
+				"--field=summary=generic",
+				"--field=description=generic",
+				"--field=queue=generic",
+				"--field=type=generic",
+				"--field=priority=generic",
+				"--field=assignee=generic",
+				"--field=parent=generic",
+				'--field=sprint:="generic"',
+				'--field=tags:=["generic"]',
+				"--field=custom=--value=tail",
+				"--dry-run",
+			],
+			output.context,
+		);
+		expect(JSON.parse(output.stdout()).body).toEqual({
+			summary: "--summary",
+			description: "--description",
+			queue: "--queue",
+			type: "Type",
+			priority: "Priority",
+			assignee: "ada",
+			parent: "BTB-2",
+			sprint: ["S1"],
+			tags: ["--tag"],
+			custom: "--value=tail",
+		});
+	});
+
+	test("sends only explicit root or local update queues", async () => {
+		const root = mkdtempSync(
+			join(process.env.TMPDIR ?? "/tmp", "tracker-cli-update-queue-"),
+		);
+		writeFileSync(join(root, ".tracker.json"), '{"queue":"PROJECT"}', "utf8");
+		const env = {
+			YANDEX_TRACKER_BASE_URL: "https://tracker.example/v2",
+			YANDEX_TRACKER_TOKEN: "token",
+			YANDEX_TRACKER_ORG_ID: "org",
+			YANDEX_TRACKER_QUEUE: "ENV",
+		};
+		try {
+			for (const [args, expected] of [
+				[["update", "BTB-1", "--summary", "S", "--dry-run"], undefined],
+				[
+					["--queue", "ROOT", "update", "BTB-1", "--summary", "S", "--dry-run"],
+					"ROOT",
+				],
+				[
+					[
+						"update",
+						"BTB-1",
+						"--queue",
+						"LOCAL",
+						"--summary",
+						"S",
+						"--dry-run",
+					],
+					"LOCAL",
+				],
+				[
+					[
+						"--queue",
+						"ROOT",
+						"update",
+						"BTB-1",
+						"--queue",
+						"LOCAL",
+						"--summary",
+						"S",
+						"--dry-run",
+					],
+					"LOCAL",
+				],
+			] as const) {
+				const output = createOutput();
+				await runCli([...args], {
+					...output.context,
+					config: { cwd: root, env },
+				});
+				const body = JSON.parse(output.stdout()).body as Record<
+					string,
+					unknown
+				>;
+				if (expected === undefined) expect(body).not.toHaveProperty("queue");
+				else expect(body.queue).toBe(expected);
+			}
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("runs combined explicit clears through runCli", async () => {
+		const output = createOutput();
+		await runCli(
+			[
+				"update",
+				"BTB-1",
+				"--unset",
+				"assignee",
+				"--unset",
+				"sprint",
+				"--clear-tags",
+				"--dry-run",
+			],
+			output.context,
+		);
+		expect(JSON.parse(output.stdout()).body).toEqual({
+			assignee: null,
+			sprint: null,
+			tags: [],
+		});
+	});
+
+	test("reports update errors as one JSON document with empty stderr", async () => {
+		for (const args of [
+			[
+				"--json",
+				"update",
+				"BTB-1",
+				"--unset",
+				"assignee",
+				"--unset",
+				"assignee",
+			],
+			["update", "--json", "BTB-1", "--unset", "tags"],
+			["update", "BTB-1", "--json", "--unset", "assignee", "--assignee", "ada"],
+			["--json", "update", "BTB-1", "--clear-tags", "--tag", "tag"],
+			["update", "BTB-1", "--json"],
+		]) {
+			const output = createOutput();
+			await expect(runCli(args, output.context)).rejects.toThrow();
+			expect(JSON.parse(output.stdout())).toMatchObject({
+				schemaVersion: 1,
+				ok: false,
+				error: { code: "INVALID_ARGUMENT" },
+			});
+			expect(output.stdout().match(/"schemaVersion"/g)).toHaveLength(1);
+			expect(output.stderr()).toBe("");
+		}
+	});
+
+	test("reads exact and empty descriptions and rejects conflicts", async () => {
+		const root = mkdtempSync(
+			join(process.env.TMPDIR ?? "/tmp", "tracker-cli-update-desc-"),
+		);
+		const path = join(root, "description.txt");
+		const emptyPath = join(root, "empty.txt");
+		writeFileSync(path, "  exact\n\ncontent  ", "utf8");
+		writeFileSync(emptyPath, "", "utf8");
+		try {
+			for (const [file, expected] of [
+				[path, "  exact\n\ncontent  "],
+				[emptyPath, ""],
+			] as const) {
+				const output = createOutput();
+				await runCli(
+					["update", "BTB-1", "--description-file", file, "--dry-run"],
+					output.context,
+				);
+				expect(JSON.parse(output.stdout()).body.description).toBe(expected);
+			}
+			const conflict = createOutput();
+			await expect(
+				runCli(
+					[
+						"--json",
+						"update",
+						"BTB-1",
+						"--description",
+						"inline",
+						"--description-file",
+						path,
+					],
+					conflict.context,
+				),
+			).rejects.toThrow();
+			expect(JSON.parse(conflict.stdout())).toMatchObject({
+				error: { code: "INVALID_ARGUMENT" },
+			});
+			expect(conflict.stderr()).toBe("");
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("sends exact encoded PATCH requests and returns plain and JSON responses", async () => {
+		const requests: Request[] = [];
+		globalThis.fetch = (async (input, init) => {
+			const request = new Request(String(input), init);
+			requests.push(request);
+			return Response.json({ key: "BTB-1", summary: "Updated" });
+		}) as typeof fetch;
+		const env = {
+			YANDEX_TRACKER_BASE_URL: "https://tracker.example/v2",
+			YANDEX_TRACKER_TOKEN: "token",
+			YANDEX_TRACKER_ORG_ID: "org",
+		};
+		const plain = createOutput();
+		await runCli(["update", " BTB/1 ", "--summary", "S"], {
+			...plain.context,
+			config: { env },
+		});
+		expect(requests[0]?.method).toBe("PATCH");
+		expect(requests[0]?.url).toBe("https://tracker.example/v2/issues/BTB%2F1");
+		expect(await requests[0]?.json()).toEqual({ summary: "S" });
+		expect(JSON.parse(plain.stdout())).toEqual({
+			key: "BTB-1",
+			summary: "Updated",
+		});
+
+		const json = createOutput();
+		await runCli(["--json", "update", "BTB-2", "--description", ""], {
+			...json.context,
+			config: { env },
+		});
+		expect(await requests[1]?.json()).toEqual({ description: "" });
+		expect(JSON.parse(json.stdout())).toMatchObject({
+			schemaVersion: 1,
+			ok: true,
+			data: { key: "BTB-1" },
+		});
+		expect(requests).toHaveLength(2);
+	});
+
+	test("redacts output while preserving the request body", async () => {
+		let sentBody: unknown;
+		globalThis.fetch = (async (input, init) => {
+			const request = new Request(String(input), init);
+			sentBody = await request.json();
+			return Response.json({ secret: "context-token", org: "context/org" });
+		}) as typeof fetch;
+		const env = {
+			YANDEX_TRACKER_BASE_URL: "https://tracker.example/v2",
+			YANDEX_TRACKER_TOKEN: "context-token",
+			YANDEX_TRACKER_ORG_ID: "context/org",
+		};
+		const output = createOutput();
+		await runCli(
+			["--json", "update", "BTB-1", "--field", "secret=context-token"],
+			{ ...output.context, config: { env } },
+		);
+		expect(sentBody).toEqual({ secret: "context-token" });
+		expect(output.stdout()).not.toContain("context-token");
+		expect(output.stdout()).not.toContain("context/org");
+	});
+
+	test("maps update 422 responses to VALIDATION_ERROR", async () => {
+		globalThis.fetch = (async () =>
+			Response.json(
+				{ error: "invalid" },
+				{ status: 422 },
+			)) as unknown as typeof fetch;
+		const output = createOutput();
+		await expect(
+			runCli(["--json", "update", "BTB-1", "--summary", "S"], {
+				...output.context,
+				config: {
+					env: {
+						YANDEX_TRACKER_BASE_URL: "https://tracker.example/v2",
+						YANDEX_TRACKER_TOKEN: "token",
+						YANDEX_TRACKER_ORG_ID: "org",
+					},
+				},
+			}),
+		).rejects.toThrow();
+		expect(JSON.parse(output.stdout())).toMatchObject({
+			error: { code: "VALIDATION_ERROR" },
+		});
+		expect(output.stderr()).toBe("");
+	});
 });
 
 describe("getCliExitCode", () => {

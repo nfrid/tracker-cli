@@ -286,6 +286,9 @@ function normalizeTags(value: unknown): string[] {
 	if (!Array.isArray(value)) {
 		throw invalidArgument("tags must be an array of strings.");
 	}
+	if (value.length === 0) {
+		throw invalidArgument("tags must contain at least one tag.");
+	}
 	return value.map((tag) => normalizeRequiredString(tag, "tag"));
 }
 
@@ -351,7 +354,11 @@ function validateRuntimeTrackerConfig(
 	if (typeof value.baseUrl !== "string" || !isHttpUrl(value.baseUrl)) {
 		throw invalidArgument("Tracker config is invalid.");
 	}
-	if (typeof value.token !== "string" || typeof value.authType !== "string") {
+	if (
+		typeof value.token !== "string" ||
+		value.token.trim().length === 0 ||
+		typeof value.authType !== "string"
+	) {
 		throw invalidArgument("Tracker config is invalid.");
 	}
 	if (value.authType !== "oauth" && value.authType !== "iam") {
@@ -361,6 +368,16 @@ function validateRuntimeTrackerConfig(
 		if (value[field] !== undefined && typeof value[field] !== "string") {
 			throw invalidArgument("Tracker config is invalid.");
 		}
+	}
+	const orgId = typeof value.orgId === "string" ? value.orgId : undefined;
+	const cloudOrgId =
+		typeof value.cloudOrgId === "string" ? value.cloudOrgId : undefined;
+	if (
+		(orgId !== undefined && orgId.trim().length === 0) ||
+		(cloudOrgId !== undefined && cloudOrgId.trim().length === 0) ||
+		(orgId === undefined && cloudOrgId === undefined)
+	) {
+		throw invalidArgument("Tracker config is invalid.");
 	}
 }
 

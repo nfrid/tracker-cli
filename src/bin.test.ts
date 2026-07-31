@@ -11,6 +11,25 @@ type CliProcessResult = {
 const binPath = new URL("./bin.ts", import.meta.url).pathname;
 
 describe("bin JSON and human error routing", () => {
+	test("loads env only for actual update dry-runs", async () => {
+		let loadCalls = 0;
+		const loadEnv = async () => {
+			loadCalls += 1;
+		};
+
+		const dryRun = await runMain(
+			["update", "BTB-1", "--summary", "S", "--dry-run"],
+			loadEnv,
+		);
+		expect(dryRun.exitCode).toBe(0);
+		expect(loadCalls).toBe(0);
+
+		await runMain(["create", "--summary", "update", "--dry-run"], loadEnv);
+		expect(loadCalls).toBe(1);
+		await runMain(["update", "BTB-1", "--summary", "S"], loadEnv);
+		expect(loadCalls).toBe(2);
+	});
+
 	test("writes one JSON argument error and no human stderr", async () => {
 		const result = await runBin(["--json", "issue"]);
 		const document = parseJsonDocument(result.stdout);
@@ -124,6 +143,38 @@ describe("bin JSON and human error routing", () => {
 		expect(result.exitCode).not.toBe(0);
 		expect(result.stdout).toBe("");
 		expect(result.stderr).toContain("missing required argument 'issue-key'");
+	});
+
+	test("routes update dry-runs and errors as one document", async () => {
+		const dryRun = await runBin(
+			["--json", "update", "BTB-1", "--summary", "S", "--dry-run"],
+			{
+				YANDEX_TRACKER_BASE_URL: "http://127.0.0.1:9/v2",
+				YANDEX_TRACKER_ORG_ID: "org-1",
+				YANDEX_TRACKER_TOKEN: "token",
+			},
+		);
+		expect(dryRun.exitCode).toBe(0);
+		expect(dryRun.stderr).toBe("");
+		expect(JSON.parse(dryRun.stdout)).toMatchObject({
+			schemaVersion: 1,
+			ok: true,
+			data: { method: "PATCH", path: "/issues/BTB-1" },
+		});
+
+		const invalid = await runBin(["--json", "update", "BTB-1", "--dry-run"], {
+			YANDEX_TRACKER_BASE_URL: "http://127.0.0.1:9/v2",
+			YANDEX_TRACKER_ORG_ID: "org-1",
+			YANDEX_TRACKER_TOKEN: "token",
+		});
+		expect(invalid.exitCode).not.toBe(0);
+		expect(invalid.stderr).toBe("");
+		expect(invalid.stdout.match(/"schemaVersion"/g)).toHaveLength(1);
+		expect(JSON.parse(invalid.stdout)).toMatchObject({
+			schemaVersion: 1,
+			ok: false,
+			error: { code: "INVALID_ARGUMENT" },
+		});
 	});
 
 	test("routes create argument errors and dry-runs as one document", async () => {

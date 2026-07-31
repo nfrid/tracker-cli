@@ -64,6 +64,16 @@ describe("update request builder", () => {
 		});
 	});
 
+	test("requires typed tags to be nonempty while generic tags may clear", () => {
+		expect(() => buildUpdateRequest("BTB-1", { tags: [] })).toThrow(CliError);
+		expect(buildUpdateRequest("BTB-1", { fields: ["tags:=[]"] }).body).toEqual({
+			tags: [],
+		});
+		expect(buildUpdateRequest("BTB-1", { tags: ["tag"] }).body).toEqual({
+			tags: ["tag"],
+		});
+	});
+
 	test("supports each clear and combined clear", () => {
 		expect(buildUpdateRequest("BTB-1", { unset: ["assignee"] }).body).toEqual({
 			assignee: null,
@@ -141,19 +151,62 @@ describe("update issue", () => {
 	});
 
 	test("sends one PATCH and never retries it", async () => {
-		let calls = 0;
-		let request: Request | undefined;
-		globalThis.fetch = (async (input, init) => {
-			calls += 1;
-			request = new Request(String(input), init);
-			return Response.json({ key: "BTB-1" });
-		}) as typeof fetch;
+		for (const status of [429, 500]) {
+			let calls = 0;
+			globalThis.fetch = (async () => {
+				calls += 1;
+				if (calls === 1) {
+					return new Response("try again", {
+						status,
+						headers: { "Retry-After": "0" },
+					});
+				}
+				return Response.json({ key: "should-not-be-used" });
+			}) as unknown as typeof fetch;
+			await expect(
+				updateIssue("BTB-1", { description: "" }, { config, maxRetries: 5 }),
+			).rejects.toMatchObject({ status });
+			expect(calls).toBe(1);
+		}
+	});
+
+	test("maps timeout and abort controls without retrying", async () => {
+		globalThis.fetch = (() =>
+			new Promise<Response>(() => {})) as unknown as typeof fetch;
 		await expect(
-			updateIssue("BTB-1", { description: "" }, { config, maxRetries: 5 }),
-		).resolves.toEqual({ key: "BTB-1" });
-		expect(calls).toBe(1);
-		expect(request?.method).toBe("PATCH");
-		expect(await request?.json()).toEqual({ description: "" });
+			updateIssue("BTB-1", { summary: "S" }, { config, timeoutMs: 5 }),
+		).rejects.toMatchObject({ code: "TIMEOUT" });
+
+		const controller = new AbortController();
+		const pending = updateIssue(
+			"BTB-1",
+			{ summary: "S" },
+			{
+				config,
+				signal: controller.signal,
+			},
+		);
+		controller.abort();
+		await expect(pending).rejects.toMatchObject({ code: "ABORTED" });
+	});
+
+	test("rejects malformed configs before making a request", async () => {
+		let calls = 0;
+		globalThis.fetch = (async () => {
+			calls += 1;
+			return Response.json({ key: "should-not-be-used" });
+		}) as unknown as typeof fetch;
+		for (const malformed of [
+			{ ...config, token: " " },
+			{ ...config, baseUrl: "not a URL" },
+			{ ...config, authType: "basic" },
+			{ ...config, orgId: undefined },
+		]) {
+			await expect(
+				updateIssue("BTB-1", { summary: "S" }, { config: malformed as never }),
+			).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+		}
+		expect(calls).toBe(0);
 	});
 
 	test("turns malformed runtime values into CliError", async () => {

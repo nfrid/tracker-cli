@@ -1,7 +1,13 @@
 #!/usr/bin/env bun
 
 import { writeCliJsonError } from "./cli/errors.ts";
-import { formatCliError, getCliExitCode, isJsonMode, runCli } from "./cli.ts";
+import {
+	formatCliError,
+	getCliCommand,
+	getCliExitCode,
+	isJsonMode,
+	runCli,
+} from "./cli.ts";
 import type { CommandContext } from "./commands/types.ts";
 import { loadTrackerEnv } from "./env.ts";
 import { CliError } from "./errors.ts";
@@ -33,11 +39,8 @@ export async function main(
 	}
 }
 
-function isUpdateDryRun(args: string[]): boolean {
-	return (
-		args.includes("--dry-run") &&
-		args.some((arg) => arg === "update" || arg.startsWith("update="))
-	);
+export function isUpdateDryRun(args: string[]): boolean {
+	return getCliCommand(args) === "update" && args.includes("--dry-run");
 }
 
 if (import.meta.main) process.exit(await main(Bun.argv.slice(2)));
