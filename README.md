@@ -32,7 +32,7 @@ bun link # one time only
 tracker-cli --help
 ```
 
-Use `--json` before or after a command to receive a versioned envelope:
+Use `--json` before or after a command to receive a versioned envelope. Human-readable output is selected automatically (`table` for TTY arrays and `pretty` for TTY objects); non-TTY output remains indented JSON. Use `--format pretty|table|json|auto` to select it explicitly and `--color`/`--no-color` to control syntax coloring. `--json` and `--format` are mutually exclusive.
 
 ```bash
 tracker-cli --json issue BTB-123
@@ -49,13 +49,17 @@ tracker-cli update BTB-123 --summary "Updated alert" --tag triage
 tracker-cli update BTB-123 --unset assignee --clear-tags --dry-run
 tracker-cli transitions BTB-123 --json
 tracker-cli status BTB-123 review --resolution fixed
+tracker-cli --format table search --queue BTB --limit 20
+tracker-cli config show --format pretty --no-color
 ```
 
 Success responses have the shape `{ "schemaVersion": 1, "ok": true, "data": ... }`;
 expected failures use `{ "schemaVersion": 1, "ok": false, "error": { "code", "message" } }`.
-Without `--json`, workflow responses remain serialized JSON; existing issue and
-attachment output remains unchanged. An empty status execution is printed as
-`null`.
+Without `--json`, workflow responses remain serialized JSON in non-TTY mode;
+TTY output uses the selected human format. `--format json` is unwrapped indented
+JSON, while `--json` always keeps the versioned envelope. Existing default
+attachment output remains unchanged (`No attachment links found.`). An empty
+status execution is printed as `null`.
 
 ## Configuration
 

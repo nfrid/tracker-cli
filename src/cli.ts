@@ -1,5 +1,10 @@
 import { Command as CommanderCommand, CommanderError, Option } from "commander";
 import { writeCliJsonError } from "./cli/errors.ts";
+import {
+	type ColorMode,
+	isOutputFormat,
+	type OutputFormat,
+} from "./cli/format.ts";
 import { redactSecrets } from "./cli/output.ts";
 import { attachmentsCommand } from "./commands/attachments.ts";
 import { configCommand } from "./commands/config.ts";
@@ -8,10 +13,9 @@ import { issueCommand } from "./commands/issue.ts";
 import { searchCommand } from "./commands/search.ts";
 import { statusCommand } from "./commands/status.ts";
 import { transitionsCommand } from "./commands/transitions.ts";
-import type { CommandContext } from "./commands/types.ts";
+import type { CommandContext, OutputPreferences } from "./commands/types.ts";
 import { updateCommand } from "./commands/update.ts";
 import { CliError } from "./errors.ts";
-import { styles } from "./styles.ts";
 import { TrackerApiError } from "./tracker/client.ts";
 
 const VERSION = "0.1.0";
@@ -33,10 +37,7 @@ function createProgram(context: CommandContext): CommanderCommand {
 			outputError: () => {},
 		});
 
-	program.addOption(
-		new Option("--color", "force colored output").conflicts("noColor"),
-	);
-	program.addOption(new Option("--no-color", "disable colored output"));
+	addOutputOptions(program);
 	program.addOption(new Option("--json", "write versioned JSON envelopes"));
 	addConfigOptions(program, false);
 
@@ -57,7 +58,9 @@ Environment:
 
 	program
 		.command(`${issueCommand.name} <issue-key>`)
-		.description(issueCommand.description)
+		.description(issueCommand.description);
+	addOutputOptions(program.commands.at(-1) as CommanderCommand);
+	(program.commands.at(-1) as CommanderCommand)
 		.option(
 			"-f, --fields <fields>",
 			"comma-separated fields to include, or 'all' for all fields",
@@ -84,9 +87,9 @@ Environment:
 			},
 		);
 
-	program
-		.command(createCommand.name)
-		.description(createCommand.description)
+	program.command(createCommand.name).description(createCommand.description);
+	addOutputOptions(program.commands.at(-1) as CommanderCommand);
+	(program.commands.at(-1) as CommanderCommand)
 		.option("--summary <text>", "issue summary")
 		.option("--description <text>", "issue description")
 		.option(
@@ -140,7 +143,9 @@ Environment:
 
 	program
 		.command(`${updateCommand.name} <issue-key>`)
-		.description(updateCommand.description)
+		.description(updateCommand.description);
+	addOutputOptions(program.commands.at(-1) as CommanderCommand);
+	(program.commands.at(-1) as CommanderCommand)
 		.option("--summary <text>", "new issue summary")
 		.option("--description <text>", "new issue description")
 		.option(
@@ -211,7 +216,9 @@ Environment:
 
 	program
 		.command(`${transitionsCommand.name} <issue-key>`)
-		.description(transitionsCommand.description)
+		.description(transitionsCommand.description);
+	addOutputOptions(program.commands.at(-1) as CommanderCommand);
+	(program.commands.at(-1) as CommanderCommand)
 		.option("--json", "write a versioned JSON envelope")
 		.action(async (issueKey: string, options: { json?: boolean }) => {
 			const json = options.json || program.opts().json === true;
@@ -223,7 +230,9 @@ Environment:
 
 	program
 		.command(`${statusCommand.name} <issue-key> <target>`)
-		.description(statusCommand.description)
+		.description(statusCommand.description);
+	addOutputOptions(program.commands.at(-1) as CommanderCommand);
+	(program.commands.at(-1) as CommanderCommand)
 		.option("--resolution <key>", "resolution key for a closing transition")
 		.option("--status-map <json>", "JSON object of status aliases")
 		.option("--json", "write a versioned JSON envelope")
@@ -254,9 +263,9 @@ Environment:
 			},
 		);
 
-	program
-		.command(searchCommand.name)
-		.description(searchCommand.description)
+	program.command(searchCommand.name).description(searchCommand.description);
+	addOutputOptions(program.commands.at(-1) as CommanderCommand);
+	(program.commands.at(-1) as CommanderCommand)
 		.option("--query <tql>", "raw Tracker query")
 		.option("--queue <queue>", "Tracker queue")
 		.option("--assignee <value>", "assignee filter")
@@ -293,7 +302,9 @@ Environment:
 
 	program
 		.command(`${attachmentsCommand.name} <issue-key>`)
-		.description(attachmentsCommand.description)
+		.description(attachmentsCommand.description);
+	addOutputOptions(program.commands.at(-1) as CommanderCommand);
+	(program.commands.at(-1) as CommanderCommand)
 		.option(
 			"--dir <path>",
 			"directory to write files into; defaults to a temp dir",
@@ -316,6 +327,7 @@ Environment:
 	const config = program
 		.command(configCommand.name)
 		.description(configCommand.description);
+	addOutputOptions(config);
 	addConfigOptions(config);
 
 	for (const operation of ["show", "check"] as const) {
@@ -326,6 +338,7 @@ Environment:
 					? "Show sanitized effective configuration."
 					: "Validate project and effective Tracker configuration.",
 			);
+		addOutputOptions(subcommand);
 		addConfigOptions(subcommand);
 		subcommand.action((_options, command: CommanderCommand) => {
 			configCommand.run(configArgs(operation, command), context);
@@ -458,6 +471,12 @@ function searchCommandArgs(
 	return args;
 }
 
+function addOutputOptions(command: CommanderCommand): void {
+	command.addOption(new Option("--format <format>", "output format"));
+	command.addOption(new Option("--color", "force colored output"));
+	command.addOption(new Option("--no-color", "disable colored output"));
+}
+
 function addConfigOptions(command: CommanderCommand, includeJson = true): void {
 	command.addOption(new Option("--queue <queue>", "default Tracker queue"));
 	command.addOption(
@@ -502,6 +521,9 @@ export async function runCli(
 	},
 ): Promise<void> {
 	try {
+		validateOutputOptions(args);
+		const output = resolveOutputPreferences(args, context);
+		const resolvedContext: CommandContext = { ...context, output };
 		if (
 			isJsonMode(args) &&
 			!args.some(
@@ -519,7 +541,7 @@ export async function runCli(
 				"INVALID_ARGUMENT",
 			);
 		}
-		await createProgram(context).parseAsync(args, { from: "user" });
+		await createProgram(resolvedContext).parseAsync(args, { from: "user" });
 	} catch (error) {
 		if (
 			error instanceof CommanderError &&
@@ -541,6 +563,91 @@ export function isJsonMode(args: string[]): boolean {
 	return args.some((arg) => arg === "--json");
 }
 
+function isHelpOrVersion(args: string[]): boolean {
+	return args.some(
+		(arg) =>
+			arg === "--help" || arg === "-h" || arg === "--version" || arg === "-v",
+	);
+}
+
+export function validateOutputOptions(args: string[]): void {
+	if (isHelpOrVersion(args)) return;
+	let format: string | undefined;
+	let formatCount = 0;
+	let colorCount = 0;
+	let noColorCount = 0;
+
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === "--format") {
+			formatCount += 1;
+			format = args[++index];
+			continue;
+		}
+		if (arg?.startsWith("--format=")) {
+			formatCount += 1;
+			format = arg.slice("--format=".length);
+			continue;
+		}
+		if (arg === "--color") {
+			colorCount += 1;
+			continue;
+		}
+		if (arg === "--no-color") {
+			noColorCount += 1;
+		}
+	}
+
+	if (formatCount > 1) {
+		throw invalidOutputArgument("--format may be supplied only once.");
+	}
+	if (formatCount === 1 && !isOutputFormat(format ?? "")) {
+		throw invalidOutputArgument(`Invalid output format: ${String(format)}.`);
+	}
+	if (isJsonMode(args) && formatCount > 0) {
+		throw invalidOutputArgument("--json cannot be combined with --format.");
+	}
+	if (colorCount > 0 && noColorCount > 0) {
+		throw invalidOutputArgument("--color cannot be combined with --no-color.");
+	}
+	if (colorCount > 1 || noColorCount > 1) {
+		throw invalidOutputArgument("Color options may be supplied only once.");
+	}
+}
+
+function invalidOutputArgument(message: string): CliError {
+	return new CliError(message, 1, "INVALID_ARGUMENT");
+}
+
+export function resolveOutputPreferences(
+	args: string[],
+	context: CommandContext,
+): OutputPreferences {
+	let format: OutputFormat = "auto";
+	let explicitFormat = false;
+	let color: ColorMode = "auto";
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === "--format") {
+			format = args[++index] as OutputFormat;
+			explicitFormat = true;
+		} else if (arg?.startsWith("--format=")) {
+			format = arg.slice("--format=".length) as OutputFormat;
+			explicitFormat = true;
+		} else if (arg === "--color") {
+			color = "always";
+		} else if (arg === "--no-color") {
+			color = "never";
+		}
+	}
+	return {
+		format,
+		explicitFormat,
+		color,
+		isTTY: context.stdout.isTTY === true,
+	};
+}
+
 const CLI_COMMANDS = new Set([
 	"issue",
 	"attachments",
@@ -553,6 +660,7 @@ const CLI_COMMANDS = new Set([
 ]);
 
 const CLI_OPTIONS_WITH_VALUES = new Set([
+	"--format",
 	"--queue",
 	"--board-id",
 	"--status-map",
@@ -615,20 +723,33 @@ function getPositionalArguments(args: string[]): string[] {
 	return positional;
 }
 
-export function formatCliError(error: unknown): string {
-	if (error instanceof CommanderError) {
-		return styles.error(String(redactSecrets(error.message)));
-	}
+export type FormatCliErrorOptions = {
+	isTTY?: boolean;
+	color?: ColorMode | boolean;
+	format?: OutputFormat;
+};
 
-	if (error instanceof TrackerApiError) {
-		return styles.error(String(redactSecrets(error.message)));
-	}
-
-	if (error instanceof Error) {
-		return styles.error(String(redactSecrets(error.message)));
-	}
-
-	return styles.error(String(redactSecrets(String(error))));
+export function formatCliError(
+	error: unknown,
+	options: FormatCliErrorOptions = {},
+): string {
+	const message =
+		error instanceof CommanderError
+			? error.message
+			: error instanceof TrackerApiError
+				? error.message
+				: error instanceof Error
+					? error.message
+					: String(error);
+	const safeMessage = String(redactSecrets(message));
+	const colorMode = options.color ?? "auto";
+	const color =
+		options.format === "json"
+			? false
+			: colorMode === true ||
+				colorMode === "always" ||
+				(colorMode === "auto" && options.isTTY === true);
+	return color ? `\u001b[31m${safeMessage}\u001b[39m` : safeMessage;
 }
 
 export function getCliExitCode(error: unknown): number {

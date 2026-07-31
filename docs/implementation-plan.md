@@ -187,8 +187,14 @@ compatible, while command output normalizes an empty response to `null`.
 
 ### Phase 8: Human-readable output
 
-After the machine contract is stable, add explicit table/pretty formatters.
-Honor TTY detection and `--no-color`; never mix table output into JSON mode.
+Status: complete.
+
+The CLI now resolves `--format auto|json|pretty|table` once before command
+execution, selecting deterministic pretty output for TTY objects/scalars and
+TSV tables for TTY arrays. Non-TTY auto output remains the indented JSON
+compatibility form. `--color` and `--no-color` gate syntax-only ANSI styling;
+versioned `--json` envelopes and JSON output never contain ANSI. Output options
+are validated before handlers, network calls, or mutations.
 
 ## Later capabilities
 
