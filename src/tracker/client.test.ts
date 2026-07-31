@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { TrackerConfig } from "../config.ts";
-import { TrackerClient } from "./client.ts";
+import { TrackerApiError, TrackerClient } from "./client.ts";
 
 const config: TrackerConfig = {
 	authType: "iam",
@@ -59,9 +59,10 @@ describe("TrackerClient typed endpoints", () => {
 		await expect(tracker.getTransitions("BTB-1")).resolves.toEqual([
 			{ id: "start" },
 		]);
-		await expect(tracker.getResolutions("BTB-1", "close")).resolves.toEqual([
-			{ id: "fixed" },
-		]);
+		await expect(
+			tracker.executeTransition("BTB-1", "close", { resolution: "fixed" }),
+		).resolves.toEqual({ key: "BTB-2" });
+		await expect(tracker.getResolutions()).resolves.toEqual([{ id: "fixed" }]);
 
 		expect(
 			requests.map((request) => `${request.method} ${request.url}`),
@@ -71,9 +72,81 @@ describe("TrackerClient typed endpoints", () => {
 			"POST https://tracker.example/v2/issues",
 			"PATCH https://tracker.example/v2/issues/BTB-1",
 			"GET https://tracker.example/v2/issues/BTB-1/transitions",
-			"GET https://tracker.example/v2/issues/BTB-1/transitions/close/resolutions",
+			"POST https://tracker.example/v2/issues/BTB-1/transitions/close/_execute",
+			"GET https://tracker.example/v2/resolutions",
 		]);
 		expect(await requests[0]?.json()).toEqual({ query: "Queue: BTB" });
 		expect(requests[0]?.headers.get("x-cloud-org-id")).toBe("cloud-org-1");
+	});
+
+	test("opts search and count into bounded Retry-After retries", async () => {
+		const attempts = new Map<string, number>();
+		globalThis.fetch = (async (
+			input: string | URL | Request,
+			_init: RequestInit | undefined,
+		) => {
+			const path = new URL(String(input)).pathname;
+			const attempt = (attempts.get(path) ?? 0) + 1;
+			attempts.set(path, attempt);
+
+			if (attempt === 1) {
+				return new Response("try again", {
+					status: 429,
+					headers: { "Retry-After": "0" },
+				});
+			}
+
+			return path.endsWith("/_count")
+				? Response.json({ count: 2 })
+				: Response.json([{ key: "BTB-1" }]);
+		}) as unknown as typeof fetch;
+
+		const tracker = new TrackerClient(config);
+		await expect(tracker.searchIssues()).resolves.toEqual([{ key: "BTB-1" }]);
+		await expect(tracker.countIssues()).resolves.toBe(2);
+
+		expect(attempts.get("/v2/issues/_search")).toBe(2);
+		expect(attempts.get("/v2/issues/_count")).toBe(2);
+	});
+
+	test("does not retry create, update, or transition execution", async () => {
+		const attempts: string[] = [];
+		globalThis.fetch = (async (
+			input: string | URL | Request,
+			init: RequestInit | undefined,
+		) => {
+			attempts.push(new Request(String(input), init).method);
+			return new Response("no retry", {
+				status: 429,
+				headers: { "Retry-After": "0" },
+			});
+		}) as unknown as typeof fetch;
+		const tracker = new TrackerClient(config);
+
+		for (const operation of [
+			() => tracker.createIssue({ summary: "new" }),
+			() => tracker.updateIssue("BTB-1", { summary: "updated" }),
+			() => tracker.executeTransition("BTB-1", "close"),
+		]) {
+			await expect(operation()).rejects.toBeInstanceOf(TrackerApiError);
+		}
+
+		expect(attempts).toEqual(["POST", "PATCH", "POST"]);
+	});
+
+	test("requires bodies for ordinary endpoints but accepts empty execution success", async () => {
+		globalThis.fetch = (async () =>
+			new Response(null, { status: 204 })) as unknown as typeof fetch;
+		const tracker = new TrackerClient(config);
+
+		await expect(tracker.createIssue({ summary: "new" })).rejects.toMatchObject(
+			{
+				code: "INVALID_RESPONSE",
+				status: 204,
+			},
+		);
+		await expect(
+			tracker.executeTransition("BTB-1", "close"),
+		).resolves.toBeUndefined();
 	});
 });

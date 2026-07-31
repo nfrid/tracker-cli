@@ -3,6 +3,7 @@ import type { TrackerConfig } from "../config.ts";
 import {
 	parseResponse,
 	request,
+	TrackerApiError,
 	type TrackerHeaders,
 	type TrackerRequestOptions,
 } from "./request.ts";
@@ -79,6 +80,7 @@ export class TrackerClient {
 			...options,
 			method: "POST",
 			body: query,
+			retrySafeRead: true,
 			schema: issueSearchResponseSchema,
 		});
 	}
@@ -94,10 +96,10 @@ export class TrackerClient {
 				...options,
 				method: "POST",
 				body: query,
+				retrySafeRead: true,
 				schema: issueCountResponseSchema,
 			},
 		);
-
 		return typeof count === "number" ? count : count.count;
 	}
 
@@ -145,6 +147,25 @@ export class TrackerClient {
 		);
 	}
 
+	async executeTransition(
+		issueKey: string,
+		transitionId: string,
+		body?: JsonObject,
+		options: TrackerRequestControls = {},
+	): Promise<JsonObject | undefined> {
+		return request<JsonObject>(
+			this.config,
+			`/issues/${encodeURIComponent(issueKey)}/transitions/${encodeURIComponent(transitionId)}/_execute`,
+			{
+				...options,
+				method: "POST",
+				body,
+				allowEmpty: true,
+				schema: issueMutationResponseSchema,
+			},
+		);
+	}
+
 	async getIssueTransitions(
 		issueKey: string,
 		options: TrackerRequestControls = {},
@@ -153,35 +174,13 @@ export class TrackerClient {
 	}
 
 	async getResolutions(
-		issueKey: string,
-		transitionIdOrOptions?: string | TrackerRequestControls,
 		options: TrackerRequestControls = {},
 	): Promise<JsonObject[]> {
-		const transitionId =
-			typeof transitionIdOrOptions === "string"
-				? transitionIdOrOptions
-				: undefined;
-		const requestOptions =
-			typeof transitionIdOrOptions === "string"
-				? options
-				: (transitionIdOrOptions ?? {});
-		const path = transitionId
-			? `/issues/${encodeURIComponent(issueKey)}/transitions/${encodeURIComponent(transitionId)}/resolutions`
-			: `/issues/${encodeURIComponent(issueKey)}/resolutions`;
-
-		return request<JsonObject[]>(this.config, path, {
-			...requestOptions,
+		return request<JsonObject[]>(this.config, "/resolutions", {
+			...options,
 			method: "GET",
 			schema: resolutionsResponseSchema,
 		});
-	}
-
-	async getIssueResolutions(
-		issueKey: string,
-		transitionId: string,
-		options: TrackerRequestControls = {},
-	): Promise<JsonObject[]> {
-		return this.getResolutions(issueKey, transitionId, options);
 	}
 
 	async getRaw(
@@ -230,8 +229,10 @@ export class TrackerClient {
 				{},
 				options,
 			);
-			const pageItems =
-				(await parseResponse(response, schema, this.config.token)) ?? [];
+			const pageItems = requireResponse(
+				await parseResponse(response, schema, this.config.token),
+				response.status,
+			);
 
 			items.push(...pageItems);
 
@@ -246,6 +247,19 @@ export class TrackerClient {
 
 		return items;
 	}
+}
+
+function requireResponse<T>(response: T | undefined, status = 0): T {
+	if (response === undefined) {
+		throw new TrackerApiError(
+			"Yandex Tracker API returned an empty response",
+			status,
+			"",
+			{ code: "INVALID_RESPONSE" },
+		);
+	}
+
+	return response;
 }
 
 function mergeHeaders(

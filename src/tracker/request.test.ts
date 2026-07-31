@@ -75,16 +75,32 @@ describe("Tracker request layer", () => {
 		expect(requests[0]?.headers.get("content-type")).toBe("application/json");
 	});
 
-	test("treats an empty successful response as undefined", async () => {
+	test("treats an explicitly allowed empty response as undefined", async () => {
 		globalThis.fetch = (async () =>
 			new Response(null, { status: 204 })) as unknown as typeof fetch;
 
 		const result = await request(config, "/issues/BTB-1", {
 			method: "PATCH",
+			allowEmpty: true,
 			schema: z.object({ id: z.string() }),
 		});
 
 		expect(result).toBeUndefined();
+	});
+
+	test("rejects an unexpected empty response as INVALID_RESPONSE", async () => {
+		globalThis.fetch = (async () =>
+			new Response(null, { status: 204 })) as unknown as typeof fetch;
+
+		const error = await requestError(() =>
+			request(config, "/issues/BTB-1", {
+				method: "PATCH",
+				schema: z.object({ id: z.string() }),
+			}),
+		);
+
+		expect(error.code).toBe("INVALID_RESPONSE");
+		expect(error.status).toBe(204);
 	});
 
 	test("normalizes malformed JSON without exposing the token", async () => {
@@ -105,6 +121,21 @@ describe("Tracker request layer", () => {
 		expect(`${error.message} ${error.responseBody}`).not.toContain(
 			config.token,
 		);
+	});
+
+	test("normalizes a valid JSON response that fails its schema", async () => {
+		globalThis.fetch = (async () =>
+			Response.json({ id: 42 })) as unknown as typeof fetch;
+
+		const error = await requestError(() =>
+			request(config, "/issues/BTB-1", {
+				schema: z.object({ id: z.string() }),
+			}),
+		);
+
+		expect(error.code).toBe("INVALID_RESPONSE");
+		expect(error.status).toBe(200);
+		expect(error.responseBody).toBe('{"id":42}');
 	});
 
 	test.each([

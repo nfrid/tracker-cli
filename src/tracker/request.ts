@@ -45,14 +45,34 @@ export type TrackerRequestOptions = {
 	maxRetries?: number;
 	/** Maximum time spent waiting for one Retry-After value. */
 	maxRetryDelayMs?: number;
+	/** Allow bounded retries for a POST endpoint that is semantically read-only. */
+	retrySafeRead?: boolean;
+	/** Permit an empty successful response when a schema is supplied. */
+	allowEmpty?: boolean;
 };
 
-type RequestWithSchema<T> = Omit<TrackerRequestOptions, "schema"> & {
+type RequestWithSchema<T> = Omit<
+	TrackerRequestOptions,
+	"schema" | "allowEmpty"
+> & {
 	schema: z.ZodType<T>;
+	allowEmpty?: false;
 };
 
-type RequestWithoutSchema = Omit<TrackerRequestOptions, "schema"> & {
+type RequestWithOptionalSchema<T> = Omit<
+	TrackerRequestOptions,
+	"schema" | "allowEmpty"
+> & {
+	schema: z.ZodType<T>;
+	allowEmpty: true;
+};
+
+type RequestWithoutSchema = Omit<
+	TrackerRequestOptions,
+	"schema" | "allowEmpty"
+> & {
 	schema?: undefined;
+	allowEmpty?: undefined;
 };
 
 export const DEFAULT_MAX_RETRIES = 2;
@@ -101,6 +121,11 @@ export function buildTrackerUrl(
 export function request<T>(
 	config: TrackerConfig,
 	path: string,
+	options: RequestWithOptionalSchema<T>,
+): Promise<T | undefined>;
+export function request<T>(
+	config: TrackerConfig,
+	path: string,
 	options: RequestWithSchema<T>,
 ): Promise<T>;
 export function request(
@@ -112,7 +137,7 @@ export async function request<T>(
 	config: TrackerConfig,
 	path: string,
 	options: TrackerRequestOptions = {},
-): Promise<T | Response> {
+): Promise<T | undefined | Response> {
 	const method = (options.method ?? "GET").toUpperCase();
 	const url = buildTrackerUrl(config, path, options.query);
 	const headers = createHeaders(config, options.headers);
@@ -128,8 +153,12 @@ export async function request<T>(
 	);
 	const timeoutMs = normalizeTimeout(options.timeoutMs);
 	let timedOut = false;
-	let externallyAborted = options.signal?.aborted ?? false;
+	let externallyAborted = false;
 	let timeoutId: ReturnType<typeof setTimeout> | undefined;
+
+	if (options.signal?.aborted) {
+		throw createAbortError();
+	}
 
 	const abortFromExternalSignal = (): void => {
 		externallyAborted = true;
@@ -140,10 +169,6 @@ export async function request<T>(
 		options.signal.addEventListener("abort", abortFromExternalSignal, {
 			once: true,
 		});
-	}
-
-	if (externallyAborted) {
-		throw createAbortError();
 	}
 
 	if (timeoutMs !== undefined) {
@@ -192,10 +217,11 @@ export async function request<T>(
 					attempt,
 					maxRetries,
 					maxRetryDelayMs,
+					options.retrySafeRead === true,
 				);
 
 				if (retryDelay !== undefined) {
-					response.body?.cancel();
+					void response.body?.cancel();
 					await sleep(retryDelay, controller.signal);
 					continue;
 				}
@@ -211,10 +237,16 @@ export async function request<T>(
 			}
 
 			const schema = options.schema;
-			return (await raceWithSignal(
+			const parsed = await raceWithSignal(
 				() => parseResponse(response, schema, config.token),
 				controller.signal,
-			)) as T;
+			);
+
+			if (parsed === undefined && options.allowEmpty !== true) {
+				throw createEmptyResponseError(response);
+			}
+
+			return parsed as T | undefined;
 		}
 	} catch (error) {
 		if (error instanceof TrackerApiError) {
@@ -460,9 +492,10 @@ function getRetryDelay(
 	attempt: number,
 	maxRetries: number,
 	maxRetryDelayMs: number,
+	retrySafeRead: boolean,
 ): number | undefined {
 	if (
-		method !== "GET" ||
+		(method !== "GET" && !(method === "POST" && retrySafeRead)) ||
 		!RETRYABLE_STATUSES.has(response.status) ||
 		attempt >= maxRetries
 	) {
@@ -512,6 +545,15 @@ function sleep(milliseconds: number, signal: AbortSignal): Promise<void> {
 		}, milliseconds);
 		signal.addEventListener("abort", onAbort, { once: true });
 	});
+}
+
+function createEmptyResponseError(response: Response): TrackerApiError {
+	return new TrackerApiError(
+		"Yandex Tracker API returned an empty response",
+		response.status,
+		"",
+		{ code: "INVALID_RESPONSE" },
+	);
 }
 
 function createTimeoutError(timeoutMs: number | undefined): TrackerApiError {

@@ -23,10 +23,6 @@ export {
 	type TrackerRequestControls,
 } from "./tracker/client.ts";
 export {
-	buildTrackerUrl,
-	DEFAULT_MAX_RETRIES,
-	DEFAULT_MAX_RETRY_DELAY_MS,
-	parseResponse,
 	request,
 	type TrackerErrorCode,
 	type TrackerHeaders,
