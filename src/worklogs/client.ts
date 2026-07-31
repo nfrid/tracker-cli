@@ -196,6 +196,7 @@ function resolveClient(
 		configValue.present && configValue.value !== undefined
 			? (configValue.value as TrackerConfig)
 			: getTrackerConfig();
+	validateConfig(config, "Worklogs config");
 	return createWorklogsClient(config);
 }
 
@@ -260,11 +261,13 @@ function requestControls(
 	const result: WorklogRequestControls = {};
 	for (const key of REQUEST_CONTROL_KEYS) {
 		const direct = readDataProperty(options, key);
+		const fromControls = readDataProperty(controls, key);
+		const fromRequest = readDataProperty(request, key);
 		const value = direct.present
 			? direct.value
-			: controls[key] !== undefined
-				? controls[key]
-				: request[key];
+			: fromControls.present && fromControls.value !== undefined
+				? fromControls.value
+				: fromRequest.value;
 		if (value !== undefined) (result as Record<string, unknown>)[key] = value;
 	}
 	return result;
@@ -333,6 +336,9 @@ function validateControls(value: Record<string, unknown>, label: string): void {
 		const item = readDataProperty(value, key);
 		if (!item.present || item.value === undefined) continue;
 		if (key === "headers") validateHeaders(item.value, `${label}.${key}`);
+		if (key === "signal" && !isAbortSignal(item.value)) {
+			throw invalidArgument(`${label}.signal must be an AbortSignal.`);
+		}
 		if (key === "timeoutMs" || key === "maxRetryDelayMs") {
 			if (!Number.isSafeInteger(item.value) || (item.value as number) < 0) {
 				throw invalidArgument(
@@ -410,32 +416,146 @@ function assertDataDescriptors(value: object, label: string): void {
 }
 
 function validateConfig(value: unknown, label: string): void {
-	assertPlainDataRecord(value, label);
-	rejectUnknownKeys(
-		value,
-		[
-			"baseUrl",
-			"token",
-			"authType",
-			"orgId",
-			"cloudOrgId",
-			"queue",
-			"boardId",
-			"statusMap",
-		],
-		label,
-	);
-	const statusMap = readDataProperty(value, "statusMap");
-	if (statusMap.present && statusMap.value !== undefined) {
-		assertPlainDataRecord(statusMap.value, `${label}.statusMap`);
-		for (const key of Reflect.ownKeys(statusMap.value)) {
-			if (typeof key !== "string")
-				throw invalidArgument(`${label}.statusMap contains an invalid key.`);
-			const item = readDataProperty(statusMap.value, key);
-			if (!item.present || typeof item.value !== "string")
-				throw invalidArgument(`${label}.statusMap values must be strings.`);
+	assertSafePlainRecord(value, label);
+	const allowed = new Set([
+		"baseUrl",
+		"token",
+		"authType",
+		"orgId",
+		"cloudOrgId",
+		"queue",
+		"boardId",
+		"statusMap",
+	]);
+	for (const key of Reflect.ownKeys(value)) {
+		if (typeof key !== "string" || !allowed.has(key)) {
+			throw invalidArgument(`${label} contains unsupported properties.`);
 		}
 	}
+	const baseUrl = readDataProperty(value, "baseUrl");
+	const token = readDataProperty(value, "token");
+	const authType = readDataProperty(value, "authType");
+	const orgId = readDataProperty(value, "orgId");
+	const cloudOrgId = readDataProperty(value, "cloudOrgId");
+	const queue = readDataProperty(value, "queue");
+	const boardId = readDataProperty(value, "boardId");
+	const statusMap = readDataProperty(value, "statusMap");
+	if (!baseUrl.present || !isSafeBaseUrl(baseUrl.value)) {
+		throw invalidArgument(`${label} base URL is invalid.`);
+	}
+	if (!token.present || !isSafeConfigString(token.value, false)) {
+		throw invalidArgument(`${label} token is invalid.`);
+	}
+	if (
+		!authType.present ||
+		(authType.value !== "oauth" && authType.value !== "iam")
+	) {
+		throw invalidArgument(`${label} auth type is invalid.`);
+	}
+	if (
+		(!orgId.present || orgId.value === undefined) &&
+		(!cloudOrgId.present || cloudOrgId.value === undefined)
+	) {
+		throw invalidArgument(`${label} organization ID is required.`);
+	}
+	if (
+		orgId.present &&
+		orgId.value !== undefined &&
+		!isSafeConfigString(orgId.value)
+	) {
+		throw invalidArgument(`${label} organization ID is invalid.`);
+	}
+	if (
+		cloudOrgId.present &&
+		cloudOrgId.value !== undefined &&
+		!isSafeConfigString(cloudOrgId.value)
+	) {
+		throw invalidArgument(`${label} cloud organization ID is invalid.`);
+	}
+	if (
+		queue.present &&
+		queue.value !== undefined &&
+		!isSafeConfigString(queue.value)
+	) {
+		throw invalidArgument(`${label} queue is invalid.`);
+	}
+	if (
+		boardId.present &&
+		boardId.value !== undefined &&
+		(!Number.isSafeInteger(boardId.value) || (boardId.value as number) < 1)
+	) {
+		throw invalidArgument(`${label} board ID is invalid.`);
+	}
+	if (statusMap.present && statusMap.value !== undefined) {
+		assertSafePlainRecord(statusMap.value, `${label}.statusMap`);
+		for (const key of Reflect.ownKeys(statusMap.value)) {
+			if (typeof key !== "string" || !isSafeConfigString(key)) {
+				throw invalidArgument(`${label} status map is invalid.`);
+			}
+			const item = readDataProperty(statusMap.value, key);
+			if (!item.present || !isSafeConfigString(item.value)) {
+				throw invalidArgument(`${label} status map is invalid.`);
+			}
+		}
+	}
+}
+
+function assertSafePlainRecord(
+	value: unknown,
+	label: string,
+): asserts value is Record<string, unknown> {
+	try {
+		assertPlainDataRecord(value, label);
+	} catch (error) {
+		if (error instanceof CliError) throw error;
+		throw invalidArgument(`${label} is invalid.`);
+	}
+}
+
+function isAbortSignal(value: unknown): value is AbortSignal {
+	try {
+		return typeof AbortSignal !== "undefined" && value instanceof AbortSignal;
+	} catch {
+		return false;
+	}
+}
+
+function isSafeBaseUrl(value: unknown): value is string {
+	if (!isSafeConfigString(value, false)) return false;
+	try {
+		const parsed = new URL(value);
+		return (
+			(parsed.protocol === "http:" || parsed.protocol === "https:") &&
+			parsed.username === "" &&
+			parsed.password === "" &&
+			parsed.hostname !== ""
+		);
+	} catch {
+		return false;
+	}
+}
+
+function isSafeConfigString(
+	value: unknown,
+	allowWhitespace = false,
+): value is string {
+	if (typeof value !== "string" || value.length === 0) return false;
+	if (!allowWhitespace && value.trim() === "") return false;
+	for (let index = 0; index < value.length; index += 1) {
+		const code = value.charCodeAt(index);
+		if ((code >= 0 && code <= 0x1f) || (code >= 0x7f && code <= 0x9f))
+			return false;
+		if (code >= 0xd800 && code <= 0xdbff) {
+			const next = value.charCodeAt(index + 1);
+			if (next >= 0xdc00 && next <= 0xdfff) {
+				index += 1;
+				continue;
+			}
+			return false;
+		}
+		if (code >= 0xdc00 && code <= 0xdfff) return false;
+	}
+	return true;
 }
 
 function getOptionValue(

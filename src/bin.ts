@@ -52,7 +52,8 @@ export async function main(
 		if (
 			!isHelpOrVersion(args) &&
 			!isUpdateDryRun(args) &&
-			!isMutationDryRun(args)
+			!isMutationDryRun(args) &&
+			!isWorklogsGroupInvocation(args)
 		) {
 			await loadEnv();
 		}
@@ -83,6 +84,12 @@ export async function main(
 
 export function isUpdateDryRun(args: string[]): boolean {
 	return getCliCommand(args) === "update" && args.includes("--dry-run");
+}
+
+/** Bare worklogs is a help invocation and must not resolve configuration. */
+export function isWorklogsGroupInvocation(args: string[]): boolean {
+	if (getCliCommand(args) !== "worklogs") return false;
+	return getPositionalAfterOptions(args).length === 1;
 }
 
 /** Resource mutation definitions used by preflight and future resource commands. */
@@ -208,6 +215,24 @@ export function validateWorklogsMutationPreflight(args: string[]): void {
 			"INVALID_ARGUMENT",
 		);
 	}
+	if (operation === "add" || operation === "edit") {
+		const positionalCount = operation === "add" ? 3 : 4;
+		if (positional[2] === undefined) {
+			throw missingWorklogMutationArgument("issue", operation);
+		}
+		if (operation === "edit" && positional[3] === undefined) {
+			throw missingWorklogMutationArgument("record-id", operation);
+		}
+		if (positional.length > positionalCount) {
+			throw new CliError(
+				"Unexpected worklog mutation argument.",
+				1,
+				"INVALID_ARGUMENT",
+			);
+		}
+		if (operation === "add") validateRequiredOptionValue(args, "--start");
+		validateRequiredOptionValue(args, "--duration");
+	}
 	if (operation === "delete") {
 		if (positional[2] === undefined) throw missingWorklogArgument("issue");
 		if (positional[3] === undefined) throw missingWorklogArgument("record-id");
@@ -229,6 +254,41 @@ function missingWorklogArgument(name: "issue" | "record-id"): CliError {
 		1,
 		"INVALID_ARGUMENT",
 	);
+}
+
+function missingWorklogMutationArgument(
+	name: "issue" | "record-id",
+	operation: "add" | "edit",
+): CliError {
+	return new CliError(
+		`missing required argument '${name}' (worklogs ${operation} ...)`,
+		1,
+		"INVALID_ARGUMENT",
+	);
+}
+
+function validateRequiredOptionValue(args: string[], option: string): void {
+	if (countOptionOccurrences(args, option) === 0) {
+		throw new CliError(`Missing value for ${option}.`, 1, "INVALID_ARGUMENT");
+	}
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === option) {
+			const value = args[index + 1];
+			if (value === undefined || value.startsWith("--")) {
+				throw new CliError(
+					`Missing value for ${option}.`,
+					1,
+					"INVALID_ARGUMENT",
+				);
+			}
+			index += 1;
+			continue;
+		}
+		if (arg?.startsWith(`${option}=`) && arg.length === option.length + 1) {
+			throw new CliError(`Missing value for ${option}.`, 1, "INVALID_ARGUMENT");
+		}
+	}
 }
 
 /** Backwards-compatible comments-only preflight export. */

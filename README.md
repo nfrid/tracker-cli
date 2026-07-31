@@ -60,7 +60,7 @@ tracker-cli comments delete BTB-123 42 --confirm
 tracker-cli worklogs list BTB-123 --limit 20
 tracker-cli worklogs search --created-by alice --from 2026-01-01T00:00:00Z
 tracker-cli worklogs add BTB-123 --start 2026-01-01T09:00:00+0300 --duration PT2H --comment "Investigation"
-tracker-cli worklogs edit BTB-123 42 --duration P1H --comment-file ./worklog.txt --dry-run
+tracker-cli worklogs edit BTB-123 42 --duration PT1H --comment-file ./worklog.txt --dry-run
 tracker-cli worklogs delete BTB-123 42 --confirm
 tracker-cli transitions BTB-123 --json
 tracker-cli status BTB-123 review --resolution fixed
@@ -185,15 +185,17 @@ const addedWorklog = await addWorklog("BTB-123", {
   duration: "PT2H",
   comment: "Investigation",
 });
-await editWorklog("BTB-123", "42", { duration: "P1H" });
+await editWorklog("BTB-123", "42", { duration: "PT1H" });
 await deleteWorklog("BTB-123", "42");
 ```
 
 Worklog timestamps use extended ISO calendar datetimes; starts require `Z` or a
 numeric timezone (`+0300` or `+03:00`), while search bounds may omit one.
 Durations preserve their exact ISO-8601 spelling and must be positive and
-non-zero; week durations such as `P6W` remain six ISO calendar weeks and are
-not converted to business-day or hour totals.
+non-zero. Tracker treats one week as 5 business days and one day as 8 business
+hours, and may normalize returned durations; request duration strings and
+worklog timestamps remain exact. Week durations such as `P6W` are not converted
+by this client.
 
 `getIssue` returns filtered Tracker JSON. Structured search defaults to
 unresolved issues; use `query` for raw TQL and `closed: true` for resolved

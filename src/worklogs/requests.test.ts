@@ -85,6 +85,40 @@ describe("worklog request builders", () => {
 		}
 	});
 
+	test("maps opaque identifier failures to safe CliErrors", () => {
+		for (const value of ["bad\nissue", "bad\ud800issue"]) {
+			try {
+				buildListWorklogsRequest(value);
+				throw new Error("expected failure");
+			} catch (error) {
+				expect(error).toMatchObject({
+					name: "CliError",
+					code: "INVALID_ARGUMENT",
+				});
+				expect(String((error as Error).message)).not.toContain("bad");
+			}
+		}
+		try {
+			buildListWorklogsRequest(" ");
+			throw new Error("expected failure");
+		} catch (error) {
+			expect(error).toMatchObject({
+				name: "CliError",
+				code: "INVALID_ARGUMENT",
+			});
+		}
+		try {
+			buildDeleteWorklogRequest("I", "bad\nrecord");
+			throw new Error("expected failure");
+		} catch (error) {
+			expect(error).toMatchObject({
+				name: "CliError",
+				code: "INVALID_ARGUMENT",
+			});
+			expect(String((error as Error).message)).not.toContain("bad");
+		}
+	});
+
 	test("reject impossible calendar values, controls, surrogates, and accessors", () => {
 		expect(normalizeWorklogStart("2024-02-29T00:00:00Z")).toBe(
 			"2024-02-29T00:00:00Z",

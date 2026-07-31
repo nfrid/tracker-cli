@@ -2,6 +2,7 @@ import { CliError } from "../errors.ts";
 import {
 	encodeOpaqueIdentifier,
 	normalizeOpaqueIdentifier,
+	TrackerIdentifierError,
 } from "../tracker/identifiers.ts";
 import type { JsonObject } from "../tracker/schemas.ts";
 import type {
@@ -409,11 +410,25 @@ function hasNonZeroDigits(value: string): boolean {
 }
 
 function normalizeIssueIdentifier(value: unknown): string {
-	return normalizeOpaqueIdentifier(value);
+	try {
+		return normalizeOpaqueIdentifier(value);
+	} catch (error) {
+		if (error instanceof TrackerIdentifierError) {
+			throw invalidArgument("Worklog issue identifier is invalid.");
+		}
+		throw error;
+	}
 }
 
 function normalizeWorklogIdentifier(value: unknown): string {
-	return normalizeOpaqueIdentifier(value);
+	try {
+		return normalizeOpaqueIdentifier(value);
+	} catch (error) {
+		if (error instanceof TrackerIdentifierError) {
+			throw invalidArgument("Worklog record identifier is invalid.");
+		}
+		throw error;
+	}
 }
 
 function assertSafeString(

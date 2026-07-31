@@ -134,6 +134,47 @@ describe("worklog service adapter", () => {
 		}
 	});
 
+	test("never retries mutation HTTP failures and honors a real aborted signal", async () => {
+		const originalFetch = globalThis.fetch;
+		const config = {
+			baseUrl: "https://tracker.test/v2",
+			token: "secret",
+			authType: "oauth",
+			orgId: "org",
+			statusMap: {},
+		} as const;
+		try {
+			for (const status of [429, 500]) {
+				let fetches = 0;
+				globalThis.fetch = (async () => {
+					fetches += 1;
+					return new Response("secret-body", { status });
+				}) as unknown as typeof fetch;
+				await expect(
+					addWorklog(
+						"I",
+						{ start: "2024-01-01T00:00:00Z", duration: "PT1H" },
+						{ config },
+					),
+				).rejects.toMatchObject({ name: "TrackerApiError" });
+				expect(fetches).toBe(1);
+			}
+			let fetches = 0;
+			globalThis.fetch = (async () => {
+				fetches += 1;
+				throw new Error("must not fetch");
+			}) as unknown as typeof fetch;
+			const controller = new AbortController();
+			controller.abort();
+			await expect(
+				listWorklogs("I", { config, signal: controller.signal }),
+			).rejects.toBeTruthy();
+			expect(fetches).toBe(0);
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
 	test("validates options before resolving a client or config", async () => {
 		let called = false;
 		const client = {
@@ -148,6 +189,32 @@ describe("worklog service adapter", () => {
 				comments: "not an allowed option",
 			} as never),
 		).rejects.toThrow();
+		await expect(
+			listWorklogs("I", { client, signal: {} as never }),
+		).rejects.toMatchObject({ name: "CliError", code: "INVALID_ARGUMENT" });
+		await expect(
+			listWorklogs("I", { client, config: { token: "secret" } as never }),
+		).rejects.toMatchObject({ name: "CliError", code: "INVALID_ARGUMENT" });
 		expect(called).toBe(false);
+	});
+
+	test("reads only own nested control properties despite prototype pollution", async () => {
+		const pollutedPrototype = Object.prototype as Record<string, unknown>;
+		const original = pollutedPrototype.maxRetries;
+		pollutedPrototype.maxRetries = 99;
+		const calls: Array<Record<string, unknown>> = [];
+		const client = {
+			request: async (_path: string, options: Record<string, unknown>) => {
+				calls.push(options);
+				return [responseWorklog];
+			},
+		} as never;
+		try {
+			await listWorklogs("I", { client, request: {} });
+			expect(calls[0]?.maxRetries).toBe(2);
+		} finally {
+			if (original === undefined) delete pollutedPrototype.maxRetries;
+			else pollutedPrototype.maxRetries = original;
+		}
 	});
 });
