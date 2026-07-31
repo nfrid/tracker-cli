@@ -325,21 +325,25 @@ function isResolutionIdentity(value: string): boolean {
 
 function hasRequirementMarker(value: string): boolean {
 	const text = value.replaceAll(/\s+/g, " ").trim();
-	if (/(?:is\s+)?not\s+(?:required|missing)/i.test(text)) return false;
-	return /(?:required|missing|обязател|не\s+указан)/i.test(text);
+	if (hasNegativeRequirementWording(text)) return false;
+	return hasPositiveRequirementMarker(text);
 }
 
 function hasResolutionRequiredPhrase(value: string): boolean {
 	const text = value.replaceAll(/\s+/g, " ").trim();
 	if (!/resolution/i.test(text)) return false;
-	if (
-		/(?:resolution[\s\S]{0,40}(?:is\s+)?not\s+(?:required|missing)|(?:is\s+)?not\s+(?:required|missing)[\s\S]{0,40}resolution)/i.test(
-			text,
-		)
-	) {
-		return false;
-	}
-	return /(?:required|missing|обязател|не\s+указан)/i.test(text);
+	if (hasNegativeRequirementWording(text)) return false;
+	return hasPositiveRequirementMarker(text);
+}
+
+function hasNegativeRequirementWording(value: string): boolean {
+	return /(?:\b(?:not\s+(?:required|missing|mandatory)|is\s+not\s+(?:required|missing|mandatory)|isn[’']t\s+(?:required|missing|mandatory)|optional)\b|не\s+обязател|не\s+требуется)/i.test(
+		value,
+	);
+}
+
+function hasPositiveRequirementMarker(value: string): boolean {
+	return /(?:required|missing|обязател|не\s+указан(?:а)?)/i.test(value);
 }
 
 type PreparedWorkflow = {
