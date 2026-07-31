@@ -306,23 +306,192 @@ Environment:
 			},
 		);
 
-	program
-		.command(`${attachmentsCommand.name} <issue-key>`)
+	const attachments = program
+		.command(`${attachmentsCommand.name} [issue-key]`)
 		.description(attachmentsCommand.description);
-	addOutputOptions(program.commands.at(-1) as CommanderCommand);
-	(program.commands.at(-1) as CommanderCommand)
+	addOutputOptions(attachments);
+	attachments
 		.option(
 			"--dir <path>",
 			"directory to write files into; defaults to a temp dir",
 		)
 		.option("--json", "write a versioned JSON envelope")
 		.action(
-			async (issueKey: string, options: { dir?: string; json?: boolean }) => {
-				const json = options.json || program.opts().json === true;
+			async (
+				issueKey: string | undefined,
+				options: { dir?: string; json?: boolean },
+				command: CommanderCommand,
+			) => {
+				const json = attachmentJson(options, command);
 				await attachmentsCommand.run(
 					[
-						issueKey,
-						...(options.dir ? ["--dir", options.dir] : []),
+						...(issueKey === undefined ? [] : [issueKey]),
+						...(options.dir === undefined ? [] : ["--dir", options.dir]),
+						...(json ? ["--json"] : []),
+					],
+					context,
+				);
+			},
+		);
+
+	const attachmentList = attachments
+		.command("list <issue>")
+		.description("List official issue attachments.");
+	addOutputOptions(attachmentList);
+	attachmentList
+		.option("--limit <n>", "maximum number of attachments (1-1000)")
+		.option("--json", "write a versioned JSON envelope")
+		.action(
+			async (
+				issue: string,
+				options: { limit?: string; json?: boolean },
+				command: CommanderCommand,
+			) => {
+				const json = attachmentJson(options, command);
+				await attachmentsCommand.run(
+					[
+						"list",
+						issue,
+						...(options.limit === undefined ? [] : ["--limit", options.limit]),
+						...(json ? ["--json"] : []),
+					],
+					context,
+				);
+			},
+		);
+
+	const attachmentUpload = attachments
+		.command("upload <issue>")
+		.description("Upload one file to an issue.");
+	addOutputOptions(attachmentUpload);
+	attachmentUpload
+		.requiredOption("--file <path>", "file to upload")
+		.option("--filename <name>", "multipart filename")
+		.option("--dry-run", "print the multipart plan without contacting Tracker")
+		.option("--json", "write a versioned JSON envelope")
+		.action(
+			async (
+				issue: string,
+				options: {
+					file: string;
+					filename?: string;
+					dryRun?: boolean;
+					json?: boolean;
+				},
+				command: CommanderCommand,
+			) => {
+				const json = attachmentJson(options, command);
+				await attachmentsCommand.run(
+					[
+						"upload",
+						issue,
+						"--file",
+						options.file,
+						...(options.filename === undefined
+							? []
+							: ["--filename", options.filename]),
+						...(options.dryRun ? ["--dry-run"] : []),
+						...(json ? ["--json"] : []),
+					],
+					context,
+				);
+			},
+		);
+
+	const attachmentUploadTemp = attachments
+		.command("upload-temp")
+		.description("Upload one file to the temporary attachment endpoint.");
+	addOutputOptions(attachmentUploadTemp);
+	attachmentUploadTemp
+		.requiredOption("--file <path>", "file to upload")
+		.option("--filename <name>", "multipart filename")
+		.option("--dry-run", "print the multipart plan without contacting Tracker")
+		.option("--json", "write a versioned JSON envelope")
+		.action(
+			async (
+				options: {
+					file: string;
+					filename?: string;
+					dryRun?: boolean;
+					json?: boolean;
+				},
+				command: CommanderCommand,
+			) => {
+				const json = attachmentJson(options, command);
+				await attachmentsCommand.run(
+					[
+						"upload-temp",
+						"--file",
+						options.file,
+						...(options.filename === undefined
+							? []
+							: ["--filename", options.filename]),
+						...(options.dryRun ? ["--dry-run"] : []),
+						...(json ? ["--json"] : []),
+					],
+					context,
+				);
+			},
+		);
+
+	const attachmentDownload = attachments
+		.command("download <issue> <file-id>")
+		.description("Download one official issue attachment.");
+	addOutputOptions(attachmentDownload);
+	attachmentDownload
+		.option("--filename <name>", "direct API filename")
+		.option(
+			"--dir <path>",
+			"directory to write files into; defaults to a temp dir",
+		)
+		.option("--json", "write a versioned JSON envelope")
+		.action(
+			async (
+				issue: string,
+				fileId: string,
+				options: { filename?: string; dir?: string; json?: boolean },
+				command: CommanderCommand,
+			) => {
+				const json = attachmentJson(options, command);
+				await attachmentsCommand.run(
+					[
+						"download",
+						issue,
+						fileId,
+						...(options.filename === undefined
+							? []
+							: ["--filename", options.filename]),
+						...(options.dir === undefined ? [] : ["--dir", options.dir]),
+						...(json ? ["--json"] : []),
+					],
+					context,
+				);
+			},
+		);
+
+	const attachmentDelete = attachments
+		.command("delete <issue> <file-id>")
+		.description("Delete one official issue attachment.");
+	addOutputOptions(attachmentDelete);
+	attachmentDelete
+		.option("--confirm", "confirm permanent deletion")
+		.option("--dry-run", "print the delete plan without contacting Tracker")
+		.option("--json", "write a versioned JSON envelope")
+		.action(
+			async (
+				issue: string,
+				fileId: string,
+				options: { confirm?: boolean; dryRun?: boolean; json?: boolean },
+				command: CommanderCommand,
+			) => {
+				const json = attachmentJson(options, command);
+				await attachmentsCommand.run(
+					[
+						"delete",
+						issue,
+						fileId,
+						...(options.confirm ? ["--confirm"] : []),
+						...(options.dryRun ? ["--dry-run"] : []),
 						...(json ? ["--json"] : []),
 					],
 					context,
@@ -485,6 +654,16 @@ function searchCommandArgs(
 	if (options.count) args.push("--count");
 	if (options.json || globalOptions.json) args.push("--json");
 	return args;
+}
+
+function attachmentJson(
+	options: { json?: boolean },
+	command: CommanderCommand,
+): boolean {
+	return (
+		options.json === true ||
+		(command.optsWithGlobals() as { json?: boolean }).json === true
+	);
 }
 
 function addOutputOptions(command: CommanderCommand): void {

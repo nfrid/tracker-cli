@@ -38,6 +38,11 @@ Use `--json` before or after a command to receive a versioned envelope. Human-re
 tracker-cli --json issue BTB-123
 tracker-cli issue BTB-123 --json --raw
 tracker-cli attachments BTB-123 --json
+tracker-cli attachments list BTB-123 --limit 20 --json
+tracker-cli attachments upload BTB-123 --file ./report.pdf --filename report.pdf
+tracker-cli attachments upload-temp --file ./report.pdf --dry-run --json
+tracker-cli attachments download BTB-123 42 --dir ./downloads
+tracker-cli attachments delete BTB-123 42 --confirm
 tracker-cli config show --json
 tracker-cli config check
 tracker-cli search --queue BTB --status Open --limit 20
@@ -119,6 +124,11 @@ import {
   addComment,
   editComment,
   deleteComment,
+  listAttachments,
+  uploadAttachment,
+  uploadTemporaryAttachment,
+  downloadAttachment,
+  deleteAttachment,
 } from "tracker-cli";
 
 await loadTrackerEnv();
@@ -146,6 +156,15 @@ const edited = await editComment("BTB-123", "42", {
   text: "Corrected update",
 });
 await deleteComment("BTB-123", "42");
+const attachments = await listAttachments("BTB-123", { limit: 50 });
+const uploaded = await uploadAttachment("BTB-123", Bun.file("./report.pdf"), {
+  filename: "report.pdf",
+});
+const temporary = await uploadTemporaryAttachment(Bun.file("./report.pdf"));
+const downloaded = await downloadAttachment("BTB-123", "42", {
+  dir: "./downloads",
+});
+await deleteAttachment("BTB-123", "42");
 ```
 
 `getIssue` returns filtered Tracker JSON. Structured search defaults to
@@ -158,9 +177,11 @@ that need to consume the same contract in-process. The transport foundation
 exports `buildTrackerUrl` with explicit `v2`/`v3` selection, raw `FormData` and
 `Blob` request support, opaque identifier encoding, and callback-driven cursor
 and `Link` pagination primitives. Pagination callbacks receive only validated
-same-origin Tracker links. Comments use the official v3 API; `addComment` and
-`editComment` accept text plus optional markup and attachment IDs, while
-`deleteComment` returns `null` for the documented 204 response.
+same-origin Tracker links. Comments and attachments use the official v3 API;
+`addComment` and `editComment` accept text plus optional markup and attachment IDs,
+while `deleteComment` and `deleteAttachment` return `null` for documented 204
+responses. Attachment uploads use lazy `Blob`/`Bun.file` multipart bodies;
+downloaded files are written exclusively with collision-safe names.
 
 ## Implementation roadmap
 

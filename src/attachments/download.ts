@@ -6,10 +6,10 @@ import { TrackerClient } from "../tracker/client.ts";
 import { downloadAttachmentFile } from "./download-file.ts";
 import { extractAttachments } from "./extract.ts";
 import {
-	ensureExtension,
-	readContentDispositionFilename,
-	sanitizeFilename,
-} from "./filenames.ts";
+	createAttachmentMarker,
+	makeAttachmentDirectory,
+	writeAttachmentResponse,
+} from "./files.ts";
 import type {
 	DownloadedAttachment,
 	DownloadIssueAttachmentsOptions,
@@ -24,28 +24,23 @@ export async function downloadIssueAttachments(
 	const issue = await tracker.getIssueWithComments(issueKey);
 	const attachments = extractAttachments(issue);
 
-	if (attachments.length === 0) {
-		return null;
-	}
+	if (attachments.length === 0) return null;
 
-	const outputDir =
-		options.dir ?? (await mkdtemp(join(tmpdir(), "tracker-attachments-")));
-	await Bun.write(join(outputDir, ".keep"), "");
+	const outputDir = await makeAttachmentDirectory(
+		options.dir ?? (await mkdtemp(join(tmpdir(), "tracker-attachments-"))),
+	);
+	await createAttachmentMarker(outputDir);
 
 	const files: DownloadedAttachment[] = [];
-
 	for (const attachment of attachments) {
 		const { response, filename: downloadedFilename } =
 			await downloadAttachmentFile(tracker, attachment);
-		const filename = sanitizeFilename(
-			readContentDispositionFilename(response.headers) ??
-				downloadedFilename ??
-				attachment.name ??
-				`attachment-${attachment.id}`,
+		const written = await writeAttachmentResponse(
+			response,
+			outputDir,
+			downloadedFilename ?? attachment.name ?? `attachment-${attachment.id}`,
 		);
-		const path = join(outputDir, ensureExtension(filename, response.headers));
-		await Bun.write(path, await response.arrayBuffer());
-		files.push({ id: attachment.id, path });
+		files.push({ id: attachment.id, path: written.path });
 	}
 
 	return { directory: outputDir, files };
