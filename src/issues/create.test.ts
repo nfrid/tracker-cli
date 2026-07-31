@@ -179,7 +179,7 @@ describe("create issue", () => {
 		}
 	});
 
-	test("rejects inherited options and invalid headers without calling a client", async () => {
+	test("rejects invalid header syntax and accepts valid headers", async () => {
 		let calls = 0;
 		class Client {
 			async createIssue() {
@@ -205,8 +205,12 @@ describe("create issue", () => {
 			{ Accept: 1 },
 			{ Accept: null },
 			{ Accept: {} },
+			{ "Bad\nName": "value" },
+			{ Accept: "value\r" },
 			[["Accept", 1]],
 			[["Accept"]],
+			[["Bad\nName", "value"]],
+			[["Accept", "value\r"]],
 		]) {
 			await expect(
 				createIssue(
@@ -218,7 +222,19 @@ describe("create issue", () => {
 				),
 			).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
 		}
-		expect(calls).toBe(0);
+		for (const headers of [
+			{ Accept: "json" },
+			[["Accept", "json"]],
+			new Headers({ Accept: "json" }),
+		]) {
+			await expect(
+				createIssue(
+					{ summary: "S", queue: "Q" },
+					{ client, headers: headers as never },
+				),
+			).resolves.toEqual({ key: "BTB-1" });
+		}
+		expect(calls).toBe(3);
 	});
 
 	test("rejects invalid runtime input before config or client resolution", async () => {

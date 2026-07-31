@@ -44,15 +44,28 @@ export function isValidTrackerHeaders(value: unknown): value is TrackerHeaders {
 					!Array.isArray(pair) ||
 					pair.length !== 2 ||
 					typeof pair[0] !== "string" ||
-					typeof pair[1] !== "string"
+					typeof pair[1] !== "string" ||
+					hasHeaderLineBreak(pair[0]) ||
+					hasHeaderLineBreak(pair[1])
 				) {
 					return false;
 				}
 			}
-			return true;
+		} else {
+			if (!isPlainHeadersRecord(value)) return false;
+			if (
+				!Object.entries(value).every(
+					([name, item]) =>
+						typeof item === "string" &&
+						!hasHeaderLineBreak(name) &&
+						!hasHeaderLineBreak(item),
+				)
+			) {
+				return false;
+			}
 		}
-		if (!isPlainHeadersRecord(value)) return false;
-		return Object.values(value).every((item) => typeof item === "string");
+		new Headers(value as never);
+		return true;
 	} catch {
 		return false;
 	}
@@ -307,6 +320,10 @@ export async function request<T>(
 		}
 		options.signal?.removeEventListener("abort", abortFromExternalSignal);
 	}
+}
+
+function hasHeaderLineBreak(value: string): boolean {
+	return value.includes("\r") || value.includes("\n");
 }
 
 function isPlainHeadersRecord(value: unknown): value is Record<string, string> {

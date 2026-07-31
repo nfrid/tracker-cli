@@ -233,9 +233,13 @@ describe("update issue", () => {
 			{ Accept: 1 },
 			{ Accept: null },
 			{ Accept: {} },
+			{ "Bad\nName": "value" },
+			{ Accept: "value\r" },
 			[["Accept", 1]],
 			[["Accept"]],
 			[["Accept", "json", "extra"]],
+			[["Bad\nName", "value"]],
+			[["Accept", "value\r"]],
 		]) {
 			await expect(
 				updateIssue(
