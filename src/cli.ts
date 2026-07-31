@@ -2,6 +2,7 @@ import { Command as CommanderCommand, CommanderError, Option } from "commander";
 import { writeCliJsonError } from "./cli/errors.ts";
 import {
 	type ColorMode,
+	escapeTerminalText,
 	isOutputFormat,
 	type OutputFormat,
 } from "./cli/format.ts";
@@ -526,13 +527,7 @@ export async function runCli(
 		const resolvedContext: CommandContext = { ...context, output };
 		if (
 			isJsonMode(args) &&
-			!args.some(
-				(arg) =>
-					arg === "--help" ||
-					arg === "-h" ||
-					arg === "--version" ||
-					arg === "-v",
-			) &&
+			!isHelpOrVersion(args) &&
 			(isBareConfigInvocation(args) || !hasCommand(args))
 		) {
 			throw new CliError(
@@ -563,11 +558,31 @@ export function isJsonMode(args: string[]): boolean {
 	return args.some((arg) => arg === "--json");
 }
 
-function isHelpOrVersion(args: string[]): boolean {
-	return args.some(
-		(arg) =>
-			arg === "--help" || arg === "-h" || arg === "--version" || arg === "-v",
-	);
+export function isHelpOrVersion(args: string[]): boolean {
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === undefined) continue;
+		if (CLI_OPTIONS_WITH_VALUES.has(arg)) {
+			index += 1;
+			continue;
+		}
+		if (
+			[...CLI_OPTIONS_WITH_VALUES].some((option) =>
+				arg.startsWith(`${option}=`),
+			)
+		) {
+			continue;
+		}
+		if (
+			arg === "--help" ||
+			arg === "-h" ||
+			arg === "--version" ||
+			arg === "-v"
+		) {
+			return true;
+		}
+	}
+	return false;
 }
 
 export function validateOutputOptions(args: string[]): void {
@@ -741,7 +756,7 @@ export function formatCliError(
 				: error instanceof Error
 					? error.message
 					: String(error);
-	const safeMessage = String(redactSecrets(message));
+	const safeMessage = escapeTerminalText(String(redactSecrets(message)));
 	const colorMode = options.color ?? "auto";
 	const color =
 		options.format === "json"

@@ -5,8 +5,10 @@ import {
 	formatJson,
 	formatPretty,
 	formatTable,
+	normalizeFormatValue,
 	resolveColor,
 	resolveOutputFormat,
+	safeJsonStringify,
 } from "./format.ts";
 
 export const JSON_SCHEMA_VERSION = 1 as const;
@@ -137,18 +139,15 @@ export function redactSecrets(
 }
 
 function serialize(value: unknown): string {
-	try {
-		return JSON.stringify(value, null, 2);
-	} catch {
-		throw new CliError("CLI output cannot be serialized", 1, "API_ERROR");
-	}
+	return safeJsonStringify(value, 2);
 }
 
 export function writeJsonSuccess(context: CommandContext, data: unknown): void {
+	const redacted = redactSecrets(data, context.config?.env);
 	const envelope: JsonSuccessEnvelope = {
 		schemaVersion: JSON_SCHEMA_VERSION,
 		ok: true,
-		data: data === undefined ? null : redactSecrets(data, context.config?.env),
+		data: normalizeFormatValue(redacted),
 	};
 	context.stdout.write(`${serialize(envelope)}\n`);
 }
@@ -193,7 +192,7 @@ export function writeCommandOutput(
 		const envelope: JsonSuccessEnvelope = {
 			schemaVersion: JSON_SCHEMA_VERSION,
 			ok: true,
-			data: safeData === undefined ? null : safeData,
+			data: normalizeFormatValue(safeData),
 		};
 		context.stdout.write(`${serialize(envelope)}\n`);
 		return;

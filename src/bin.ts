@@ -5,6 +5,7 @@ import {
 	formatCliError,
 	getCliCommand,
 	getCliExitCode,
+	isHelpOrVersion,
 	isJsonMode,
 	runCli,
 	validateOutputOptions,
@@ -36,7 +37,7 @@ export async function main(
 		return getCliExitCode(error);
 	}
 	try {
-		if (!isUpdateDryRun(args)) await loadEnv();
+		if (!isHelpOrVersion(args) && !isUpdateDryRun(args)) await loadEnv();
 	} catch (error) {
 		const configError = new CliError(
 			"Tracker configuration is invalid",

@@ -160,6 +160,35 @@ describe("Phase 8 CLI format selection", () => {
 		expect(status.stdout()).toBe("null\n");
 	});
 
+	test("uses context-injected config for issue and attachment commands", async () => {
+		const names = ["YANDEX_TRACKER_TOKEN", "YANDEX_TRACKER_ORG_ID"] as const;
+		const previous = names.map((name) => Bun.env[name]);
+		for (const name of names) delete Bun.env[name];
+		try {
+			globalThis.fetch = mockFetch() as typeof fetch;
+			const issue = createOutput(false);
+			await runCli(["issue", "BTB-1", "--raw"], {
+				...issue.context,
+				config: { env },
+			});
+			expect(issue.stdout()).toContain("Summary");
+
+			globalThis.fetch = mockFetch() as typeof fetch;
+			const attachments = createOutput(false);
+			await runCli(["attachments", "BTB-1"], {
+				...attachments.context,
+				config: { env },
+			});
+			expect(attachments.stdout()).toBe("No attachment links found.\n");
+		} finally {
+			names.forEach((name, index) => {
+				const value = previous[index];
+				if (value === undefined) delete Bun.env[name];
+				else Bun.env[name] = value;
+			});
+		}
+	});
+
 	test("gates ANSI for color flags, JSON, and versioned envelopes", async () => {
 		const forced = createOutput(false);
 		await runCli(

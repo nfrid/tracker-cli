@@ -1,4 +1,5 @@
 import { writeCommandOutput } from "../cli/output.ts";
+import { resolveTrackerConfig, validateTrackerConfig } from "../config.ts";
 import { CliError } from "../errors.ts";
 import { formatIssue } from "../issues/format.ts";
 import { getIssue } from "../issues/get-issue.ts";
@@ -19,7 +20,10 @@ export const issueCommand: Command = {
 		"tracker-cli issue <issue-key> [-f summary,description,comments,mergeRequests|all] [--raw] [--json]",
 	async run(args, context) {
 		const { issueKey, fields, raw, json } = parseIssueArgs(args);
-		const issue = await getIssue(issueKey, { fields });
+		const config = validateTrackerConfig(
+			resolveTrackerConfig(context.config).config,
+		);
+		const issue = await getIssue(issueKey, { fields, config });
 		const outputIssue = raw ? issue : formatIssue(issue);
 
 		writeCommandOutput(context, outputIssue, json);
