@@ -17,6 +17,16 @@ const config: TrackerConfig = {
 	orgId: "org-1",
 };
 const originalFetch = globalThis.fetch;
+
+function restoreProperty(
+	target: object,
+	key: PropertyKey,
+	descriptor: PropertyDescriptor | undefined,
+): void {
+	if (descriptor === undefined) Reflect.deleteProperty(target, key);
+	else Object.defineProperty(target, key, descriptor);
+}
+
 afterEach(() => {
 	globalThis.fetch = originalFetch;
 });
@@ -219,16 +229,32 @@ describe("checklist service adapter", () => {
 	});
 
 	test("honors direct retry controls and ignores inherited config/controls/limit", async () => {
-		const old = Object.prototype as Record<string, unknown>;
-		const saved = {
-			config: old.config,
-			controls: old.controls,
-			limit: old.limit,
-		};
-		old.config = { token: "polluted" };
-		old.controls = { maxRetries: 2 };
-		old.limit = 1;
+		const old = Object.prototype;
+		const saved = new Map(
+			["config", "controls", "limit"].map((key) => [
+				key,
+				Object.getOwnPropertyDescriptor(old, key),
+			]),
+		);
 		try {
+			Object.defineProperty(old, "config", {
+				value: { token: "polluted" },
+				writable: true,
+				enumerable: false,
+				configurable: true,
+			});
+			Object.defineProperty(old, "controls", {
+				value: { maxRetries: 2 },
+				writable: true,
+				enumerable: false,
+				configurable: true,
+			});
+			Object.defineProperty(old, "limit", {
+				value: 1,
+				writable: true,
+				enumerable: false,
+				configurable: true,
+			});
 			let seen: Record<string, unknown> = {};
 			const client = {
 				async request<T>(_path: string, options: Record<string, unknown>) {
@@ -245,10 +271,136 @@ describe("checklist service adapter", () => {
 			});
 			expect(seen.maxRetries).toBe(0);
 		} finally {
-			for (const [key, value] of Object.entries(saved)) {
-				if (value === undefined) delete old[key];
-				else old[key] = value;
+			for (const [key, descriptor] of saved)
+				restoreProperty(old, key, descriptor);
+		}
+	});
+
+	test("uses own environment config instead of polluted Object.prototype.config", async () => {
+		const env = Bun.env;
+		const envNames = [
+			"YANDEX_TRACKER_BASE_URL",
+			"YANDEX_TRACKER_TOKEN",
+			"YANDEX_TRACKER_ORG_ID",
+		] as const;
+		const savedEnv = new Map(
+			envNames.map((name) => [
+				name,
+				Object.getOwnPropertyDescriptor(env, name),
+			]),
+		);
+		const savedConfig = Object.getOwnPropertyDescriptor(
+			Object.prototype,
+			"config",
+		);
+		const calls: Array<{
+			url: string;
+			authorization: string | null;
+			org: string | null;
+		}> = [];
+		try {
+			Object.defineProperty(Object.prototype, "config", {
+				value: {
+					baseUrl: "https://polluted.example/v2",
+					token: "polluted-token",
+					authType: "oauth",
+					orgId: "polluted-org",
+				},
+				writable: true,
+				enumerable: false,
+				configurable: true,
+			});
+			for (const [name, value] of Object.entries({
+				YANDEX_TRACKER_BASE_URL: "https://env-safe.example/v2",
+				YANDEX_TRACKER_TOKEN: "env-token",
+				YANDEX_TRACKER_ORG_ID: "env-org",
+			})) {
+				Object.defineProperty(env, name, {
+					value,
+					writable: true,
+					enumerable: true,
+					configurable: true,
+				});
 			}
+			globalThis.fetch = (async (input, init) => {
+				const request = new Request(String(input), init);
+				calls.push({
+					url: request.url,
+					authorization: request.headers.get("authorization"),
+					org: request.headers.get("x-org-id"),
+				});
+				return Response.json([{ id: "a", text: "A", checked: false }]);
+			}) as typeof fetch;
+			await expect(listChecklistItems("Q")).resolves.toHaveLength(1);
+			expect(calls).toEqual([
+				{
+					url: "https://env-safe.example/v3/issues/Q/checklistItems",
+					authorization: "OAuth env-token",
+					org: "env-org",
+				},
+			]);
+			expect(calls.every(({ url }) => !url.includes("polluted.example"))).toBe(
+				true,
+			);
+		} finally {
+			restoreProperty(Object.prototype, "config", savedConfig);
+			for (const [name, descriptor] of savedEnv)
+				restoreProperty(env, name, descriptor);
+		}
+	});
+
+	test("ignores inherited checklist limits and request controls", async () => {
+		const old = Object.prototype;
+		const names = ["limit", "controls", "headers", "signal"] as const;
+		const saved = new Map(
+			names.map((name) => [name, Object.getOwnPropertyDescriptor(old, name)]),
+		);
+		const pollutedSignal = new AbortController().signal;
+		try {
+			Object.defineProperty(old, "limit", {
+				value: 1,
+				writable: true,
+				enumerable: false,
+				configurable: true,
+			});
+			Object.defineProperty(old, "controls", {
+				value: { maxRetries: 99 },
+				writable: true,
+				enumerable: false,
+				configurable: true,
+			});
+			Object.defineProperty(old, "headers", {
+				value: [["x-polluted", "yes"]],
+				writable: true,
+				enumerable: false,
+				configurable: true,
+			});
+			Object.defineProperty(old, "signal", {
+				value: pollutedSignal,
+				writable: true,
+				enumerable: false,
+				configurable: true,
+			});
+			let seen: Record<string, unknown> = {};
+			const client = {
+				async request<T>(_path: string, options: Record<string, unknown>) {
+					seen = options;
+					return [
+						{ id: "a", text: "A", checked: false },
+						{ id: "b", text: "B", checked: true },
+					] as T;
+				},
+			};
+			await expect(listChecklistItems("Q", { client })).resolves.toHaveLength(
+				2,
+			);
+			expect(seen.maxRetries).toBe(2);
+			expect(Object.hasOwn(seen, "controls")).toBe(false);
+			expect(Object.hasOwn(seen, "headers")).toBe(false);
+			expect(Object.hasOwn(seen, "signal")).toBe(false);
+		} finally {
+			for (const [name, descriptor] of saved)
+				restoreProperty(old, name, descriptor);
 		}
 	});
 
