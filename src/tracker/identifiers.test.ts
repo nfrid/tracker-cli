@@ -27,6 +27,28 @@ describe("opaque Tracker identifiers", () => {
 		}
 	});
 
+	test("rejects unpaired surrogate code units before encoding", () => {
+		for (const value of [
+			"\uD800",
+			"\uDC00",
+			"left\uD800right",
+			"left\uDC00right",
+		]) {
+			expect(() => normalizeOpaqueIdentifier(value)).toThrow(
+				TrackerIdentifierError,
+			);
+			expect(() => encodeOpaqueIdentifier(value)).toThrow(
+				TrackerIdentifierError,
+			);
+		}
+	});
+
+	test("preserves valid non-BMP surrogate pairs", () => {
+		const identifier = "issue-😀";
+		expect(normalizeOpaqueIdentifier(identifier)).toBe(identifier);
+		expect(encodeOpaqueIdentifier(identifier)).toBe("issue-%F0%9F%98%80");
+	});
+
 	test("preserves surrounding whitespace without creating traversal", () => {
 		const identifier = " .. ";
 		expect(normalizeOpaqueIdentifier(identifier)).toBe(identifier);

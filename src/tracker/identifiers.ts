@@ -39,6 +39,12 @@ export function normalizeOpaqueIdentifier(value: unknown): string {
 		);
 	}
 
+	if (hasUnpairedSurrogate(value)) {
+		throw new TrackerIdentifierError(
+			"Tracker identifier must not contain unpaired surrogate code units",
+		);
+	}
+
 	return value;
 }
 
@@ -48,6 +54,22 @@ function hasControlCharacters(value: string): boolean {
 		if ((code >= 0 && code <= 0x1f) || (code >= 0x7f && code <= 0x9f)) {
 			return true;
 		}
+	}
+	return false;
+}
+
+function hasUnpairedSurrogate(value: string): boolean {
+	for (let index = 0; index < value.length; index += 1) {
+		const code = value.charCodeAt(index);
+		if (code >= 0xd800 && code <= 0xdbff) {
+			const next = value.charCodeAt(index + 1);
+			if (next >= 0xdc00 && next <= 0xdfff) {
+				index += 1;
+				continue;
+			}
+			return true;
+		}
+		if (code >= 0xdc00 && code <= 0xdfff) return true;
 	}
 	return false;
 }
