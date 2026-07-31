@@ -21,6 +21,8 @@ export type TrackerLinkOptions = {
 	version?: TrackerApiVersion;
 	/** Actual URL of the collection response, when relative links need it. */
 	currentUrl?: string | URL;
+	/** Permit encoded `/` inside opaque resource identifiers. */
+	allowEncodedPathSeparators?: boolean;
 };
 
 /** The first next link with rel=next in an RFC 8288-style Link header. */
@@ -83,10 +85,15 @@ export function parseNextLink(
 	const currentUrl =
 		options.currentUrl === undefined
 			? undefined
-			: validateTrackerUrl(options.currentUrl, base, root);
+			: validateTrackerUrl(
+					options.currentUrl,
+					base,
+					root,
+					options.allowEncodedPathSeparators,
+				);
 
 	try {
-		validateRawReferencePath(target);
+		validateRawReferencePath(target, options.allowEncodedPathSeparators);
 	} catch (error) {
 		if (error instanceof TrackerPaginationError) throw error;
 		throw new TrackerPaginationError("Malformed Tracker next link");
@@ -114,7 +121,12 @@ export function parseNextLink(
 		throw new TrackerPaginationError("Malformed Tracker next link");
 	}
 
-	return validateTrackerUrl(resolved, base, root);
+	return validateTrackerUrl(
+		resolved,
+		base,
+		root,
+		options.allowEncodedPathSeparators,
+	);
 }
 
 /** Strictly parse a next relation from a Link header. */
@@ -267,7 +279,12 @@ export async function paginateLinks<T>(
 		}
 		const root = trackerVersionRoot(base, options.version);
 		validateEncodedPath(root);
-		currentUrl = validateTrackerUrl(options.currentUrl, base, root);
+		currentUrl = validateTrackerUrl(
+			options.currentUrl,
+			base,
+			root,
+			options.allowEncodedPathSeparators,
+		);
 	}
 	const seenLinks = new Set<string>();
 
@@ -296,7 +313,12 @@ export async function paginateLinks<T>(
 				: (() => {
 						const base = new URL(options.baseUrl);
 						const root = trackerVersionRoot(base, options.version);
-						return validateTrackerUrl(result.url as string | URL, base, root);
+						return validateTrackerUrl(
+							result.url as string | URL,
+							base,
+							root,
+							options.allowEncodedPathSeparators,
+						);
 					})();
 		if (settings.limit !== undefined && items.length >= settings.limit) break;
 		if (result.next === null || result.next === undefined) break;
@@ -390,10 +412,15 @@ function isPathWithinRoot(pathname: string, root: string): boolean {
 	return pathname === root || pathname.startsWith(`${root}/`);
 }
 
-function validateTrackerUrl(value: string | URL, base: URL, root: string): URL {
+function validateTrackerUrl(
+	value: string | URL,
+	base: URL,
+	root: string,
+	allowEncodedPathSeparators = false,
+): URL {
 	const raw = value instanceof URL ? value.href : value;
 	try {
-		validateRawReferencePath(raw);
+		validateRawReferencePath(raw, allowEncodedPathSeparators);
 	} catch (error) {
 		if (error instanceof TrackerPaginationError) throw error;
 		throw new TrackerPaginationError("Malformed Tracker response URL");
@@ -419,11 +446,17 @@ function validateTrackerUrl(value: string | URL, base: URL, root: string): URL {
 	return candidate;
 }
 
-function validateRawReferencePath(reference: string): void {
-	validateEncodedPath(extractRawPath(reference));
+function validateRawReferencePath(
+	reference: string,
+	allowEncodedPathSeparators = false,
+): void {
+	validateEncodedPath(extractRawPath(reference), allowEncodedPathSeparators);
 }
 
-function validateEncodedPath(path: string): void {
+function validateEncodedPath(
+	path: string,
+	allowEncodedPathSeparators = false,
+): void {
 	for (let index = 0; index < path.length; index += 1) {
 		if (path[index] !== "%") continue;
 		if (!isHexDigit(path[index + 1]) || !isHexDigit(path[index + 2])) {
@@ -433,23 +466,58 @@ function validateEncodedPath(path: string): void {
 	}
 
 	for (const segment of path.split("/")) {
-		let decoded: string;
+		validateEncodedSegment(segment, allowEncodedPathSeparators);
+	}
+}
+
+function validateEncodedSegment(
+	segment: string,
+	allowEncodedPathSeparators: boolean,
+): void {
+	let decoded = segment;
+	for (let depth = 0; depth < 8; depth += 1) {
+		let next: string;
 		try {
-			decoded = decodeURIComponent(segment);
+			next = decodeURIComponent(decoded);
 		} catch {
 			throw new TrackerPaginationError("Malformed percent encoding in path");
 		}
-		if (
-			decoded === "." ||
-			decoded === ".." ||
-			decoded.includes("/") ||
-			decoded.includes("\\")
-		) {
+		if (next === decoded) break;
+		decoded = next;
+		if (hasUnsafeDecodedSegment(decoded, allowEncodedPathSeparators)) {
 			throw new TrackerPaginationError(
 				"Tracker path contains an unsafe encoded segment",
 			);
 		}
 	}
+
+	// Do not let an arbitrarily nested %25 encoding hide a traversal token from
+	// the bounded decoder. Such a token is rejected rather than fetched.
+	if (/%(?:25)*(?:2e|2f|5c)/i.test(decoded)) {
+		throw new TrackerPaginationError(
+			"Tracker path contains an unsafe encoded segment",
+		);
+	}
+	if (hasUnsafeDecodedSegment(decoded, allowEncodedPathSeparators)) {
+		throw new TrackerPaginationError(
+			"Tracker path contains an unsafe encoded segment",
+		);
+	}
+}
+
+function hasUnsafeDecodedSegment(
+	decoded: string,
+	allowEncodedPathSeparators: boolean,
+): boolean {
+	if (decoded.includes("\\")) return true;
+	if (!allowEncodedPathSeparators && decoded.includes("/")) return true;
+	if (decoded === "." || decoded === "..") return true;
+	if (allowEncodedPathSeparators) {
+		if (decoded.split("/").some((part) => part === "." || part === "..")) {
+			return true;
+		}
+	}
+	return false;
 }
 
 function extractRawPath(reference: string): string {

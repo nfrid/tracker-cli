@@ -1,15 +1,23 @@
 import { describe, expect, test } from "bun:test";
 import * as api from "./index.ts";
 import {
+	addComment,
+	buildAddCommentRequest,
 	buildCreateRequest,
+	buildDeleteCommentRequest,
+	buildEditCommentRequest,
+	buildListCommentsRequest,
 	buildSearchRequest,
 	buildTransitionRequest,
 	buildUpdateRequest,
 	countIssues,
 	createIssue,
+	deleteComment,
+	editComment,
 	formatJson,
 	formatPretty,
 	formatTable,
+	listComments,
 	listTransitions,
 	resolveOutputFormat,
 	searchIssues,
@@ -67,6 +75,17 @@ describe("public API", () => {
 		expect(typeof buildTransitionRequest).toBe("function");
 		expect(typeof listTransitions).toBe("function");
 		expect(typeof setIssueStatus).toBe("function");
+	});
+
+	test("exports the Phase 10 comment resource", () => {
+		expect(typeof buildListCommentsRequest).toBe("function");
+		expect(typeof buildAddCommentRequest).toBe("function");
+		expect(typeof buildEditCommentRequest).toBe("function");
+		expect(typeof buildDeleteCommentRequest).toBe("function");
+		expect(typeof listComments).toBe("function");
+		expect(typeof addComment).toBe("function");
+		expect(typeof editComment).toBe("function");
+		expect(typeof deleteComment).toBe("function");
 	});
 
 	test("exports the Phase 9 transport foundation", () => {

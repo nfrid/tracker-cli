@@ -7,7 +7,12 @@ import {
 	type OutputFormat,
 } from "./cli/format.ts";
 import { redactSecrets } from "./cli/output.ts";
+import { registerResourceCommand } from "./cli/register.ts";
 import { attachmentsCommand } from "./commands/attachments.ts";
+import {
+	commentsCommand,
+	registerCommentsCommands,
+} from "./commands/comments.ts";
 import { configCommand } from "./commands/config.ts";
 import { createCommand } from "./commands/create.ts";
 import { issueCommand } from "./commands/issue.ts";
@@ -325,6 +330,16 @@ Environment:
 			},
 		);
 
+	registerResourceCommand(
+		program,
+		{
+			name: commentsCommand.name,
+			description: commentsCommand.description,
+			register: (group) => registerCommentsCommands(group, context),
+		},
+		{ includeConfig: false },
+	);
+
 	const config = program
 		.command(configCommand.name)
 		.description(configCommand.description);
@@ -531,7 +546,7 @@ export async function runCli(
 			(isBareConfigInvocation(args) || !hasCommand(args))
 		) {
 			throw new CliError(
-				"A command is required (issue, attachments, create, update, transitions, status, search, or config operation)",
+				"A command is required (issue, attachments, comments, create, update, transitions, status, search, or config operation)",
 				1,
 				"INVALID_ARGUMENT",
 			);
@@ -672,6 +687,7 @@ const CLI_COMMANDS = new Set([
 	"transitions",
 	"status",
 	"config",
+	"comments",
 ]);
 
 const CLI_OPTIONS_WITH_VALUES = new Set([
@@ -698,6 +714,12 @@ const CLI_OPTIONS_WITH_VALUES = new Set([
 	"--field",
 	"--unset",
 	"--resolution",
+	"--expand",
+	"--id",
+	"--text",
+	"--text-file",
+	"--markup-type",
+	"--attachment-id",
 ]);
 
 function hasCommand(args: string[]): boolean {
