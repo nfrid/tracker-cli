@@ -71,12 +71,25 @@ export function isValidTrackerHeaders(value: unknown): value is TrackerHeaders {
 	}
 }
 
+export type TrackerApiVersion = "v2" | "v3";
+export type TrackerUrlVersion =
+	| TrackerApiVersion
+	| { version?: TrackerApiVersion };
+export type TrackerRawBody = NonNullable<RequestInit["body"]>;
+
 export type TrackerRequestOptions<T = unknown> = {
 	method?: string;
 	query?: TrackerQuery;
+	/** A legacy JSON body, or an implicitly recognized FormData/Blob body. */
 	body?: unknown;
+	/** Explicit JSON body for callers that also need to use a raw body option. */
+	jsonBody?: unknown;
+	/** Explicit raw fetch body. Raw bodies are never retried. */
+	rawBody?: TrackerRawBody;
 	headers?: TrackerHeaders;
 	schema?: z.ZodType<T>;
+	/** Select the documented API path version without changing config.baseUrl. */
+	version?: TrackerApiVersion;
 	timeoutMs?: number;
 	signal?: AbortSignal;
 	/** Maximum number of retries after the first safe read request. */
@@ -124,14 +137,22 @@ export function buildTrackerUrl(
 	config: TrackerConfig,
 	path: string,
 	query: TrackerQuery = {},
+	version?: TrackerUrlVersion,
 ): URL {
-	const baseUrl = config.baseUrl.endsWith("/")
-		? config.baseUrl.slice(0, -1)
-		: config.baseUrl;
-	const url =
-		path.startsWith("http://") || path.startsWith("https://")
-			? new URL(path)
-			: new URL(`${baseUrl}${path}`);
+	const isAbsolutePath =
+		path.startsWith("http://") || path.startsWith("https://");
+	const requestedVersion =
+		typeof version === "object" ? version.version : version;
+	const url = isAbsolutePath
+		? new URL(path)
+		: (() => {
+				const baseUrl = new URL(config.baseUrl);
+				const selectedBasePath = selectVersionedBasePath(
+					baseUrl.pathname,
+					requestedVersion,
+				);
+				return new URL(`${baseUrl.origin}${selectedBasePath}${path}`);
+			})();
 
 	if (query instanceof URLSearchParams) {
 		for (const [key, value] of query) {
@@ -156,6 +177,27 @@ export function buildTrackerUrl(
 	}
 
 	return url;
+}
+
+function selectVersionedBasePath(
+	pathname: string,
+	version: TrackerApiVersion | undefined,
+): string {
+	const basePath =
+		pathname.endsWith("/") && pathname !== "/"
+			? pathname.slice(0, -1)
+			: pathname;
+
+	if (version === undefined) {
+		return basePath;
+	}
+
+	const trailingVersion = /\/v\d+$/i;
+	if (trailingVersion.test(basePath)) {
+		return basePath.replace(trailingVersion, `/${version}`);
+	}
+
+	return `${basePath === "/" ? "" : basePath}/${version}`;
 }
 
 export function request<T>(
@@ -184,9 +226,15 @@ export async function request<T>(
 	options: TrackerRequestOptions<unknown> = {},
 ): Promise<T | undefined | Response> {
 	const method = (options.method ?? "GET").toUpperCase();
-	const url = buildTrackerUrl(config, path, options.query);
+	const url = buildTrackerUrl(config, path, options.query, options.version);
 	const headers = createHeaders(config, url, options.headers);
-	const body = createBody(options.body, headers);
+	const preparedBody = createBody(
+		options.body,
+		options.jsonBody,
+		options.rawBody,
+		headers,
+	);
+	const body = preparedBody.body;
 	const controller = new AbortController();
 	const maxRetries = normalizeNonNegativeInteger(
 		options.maxRetries,
@@ -263,6 +311,7 @@ export async function request<T>(
 					maxRetries,
 					maxRetryDelayMs,
 					options.retrySafeRead === true,
+					preparedBody.isRaw,
 				);
 
 				if (retryDelay !== undefined) {
@@ -366,17 +415,54 @@ function isTrackerOrigin(config: TrackerConfig, url: URL): boolean {
 	return new URL(config.baseUrl).origin === url.origin;
 }
 
-function createBody(body: unknown, headers: Headers): string | undefined {
-	if (body === undefined) {
-		return undefined;
+type PreparedBody = {
+	body: TrackerRawBody | undefined;
+	isRaw: boolean;
+};
+
+function createBody(
+	body: unknown,
+	jsonBody: unknown,
+	rawBody: TrackerRawBody | undefined,
+	headers: Headers,
+): PreparedBody {
+	const hasBody = body !== undefined;
+	const hasJsonBody = jsonBody !== undefined;
+	const hasRawBody = rawBody !== undefined;
+	const bodyIsImplicitlyRaw = hasBody && isImplicitRawBody(body);
+
+	if (
+		(hasRawBody && (hasBody || hasJsonBody)) ||
+		(hasJsonBody && (hasBody || hasRawBody)) ||
+		(bodyIsImplicitlyRaw && hasJsonBody)
+	) {
+		throw new TrackerApiError(
+			"Yandex Tracker API request cannot combine JSON and raw bodies",
+			0,
+			"",
+			{ code: "INVALID_RESPONSE" },
+		);
 	}
 
+	if (hasRawBody) {
+		return { body: rawBody, isRaw: true };
+	}
+
+	if (bodyIsImplicitlyRaw) {
+		return { body: body as TrackerRawBody, isRaw: true };
+	}
+
+	if (!hasBody && !hasJsonBody) {
+		return { body: undefined, isRaw: false };
+	}
+
+	const jsonValue = hasJsonBody ? jsonBody : body;
 	if (!headers.has("content-type")) {
 		headers.set("content-type", "application/json");
 	}
 
 	try {
-		return JSON.stringify(body);
+		return { body: JSON.stringify(jsonValue), isRaw: false };
 	} catch {
 		throw new TrackerApiError(
 			"Yandex Tracker API request body could not be serialized",
@@ -385,6 +471,26 @@ function createBody(body: unknown, headers: Headers): string | undefined {
 			{ code: "INVALID_RESPONSE" },
 		);
 	}
+}
+
+function isImplicitRawBody(value: unknown): value is TrackerRawBody {
+	if (
+		typeof value === "string" ||
+		value === null ||
+		typeof value !== "object"
+	) {
+		return false;
+	}
+
+	return (
+		(typeof FormData !== "undefined" && value instanceof FormData) ||
+		(typeof Blob !== "undefined" && value instanceof Blob) ||
+		(typeof ArrayBuffer !== "undefined" && value instanceof ArrayBuffer) ||
+		(typeof ArrayBuffer !== "undefined" && ArrayBuffer.isView(value)) ||
+		(typeof URLSearchParams !== "undefined" &&
+			value instanceof URLSearchParams) ||
+		(typeof ReadableStream !== "undefined" && value instanceof ReadableStream)
+	);
 }
 
 function raceWithSignal<T>(
@@ -561,8 +667,10 @@ function getRetryDelay(
 	maxRetries: number,
 	maxRetryDelayMs: number,
 	retrySafeRead: boolean,
+	hasRawBody: boolean,
 ): number | undefined {
 	if (
+		hasRawBody ||
 		(method !== "GET" && !(method === "POST" && retrySafeRead)) ||
 		!RETRYABLE_STATUSES.has(response.status) ||
 		attempt >= maxRetries

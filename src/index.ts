@@ -32,6 +32,13 @@ export {
 	writeJsonError,
 	writeJsonSuccess,
 } from "./cli/output.ts";
+export {
+	addResourceConfigOptions,
+	addResourceOutputOptions,
+	type ResourceCommandOptions,
+	type ResourceCommandRegistration,
+	registerResourceCommand,
+} from "./cli/register.ts";
 export type {
 	CommandContext,
 	CommandStream,
@@ -129,12 +136,47 @@ export {
 	type TrackerSearchRequestControls,
 } from "./tracker/client.ts";
 export {
+	encodeOpaqueIdentifier,
+	encodeTrackerIdentifier,
+	normalizeOpaqueIdentifier,
+	normalizeTrackerIdentifier,
+	TrackerIdentifierError,
+} from "./tracker/identifiers.ts";
+export {
+	type CursorPage,
+	type CursorPageLoader,
+	type CursorPageRequest,
+	type CursorPaginationOptions,
+	DEFAULT_PAGINATION_PAGE_SIZE,
+	DEFAULT_PAGINATION_SAFETY_CAP,
+	type LinkPage,
+	type LinkPageLoader,
+	type LinkPageRequest,
+	type LinkPaginationOptions,
+	normalizeCursor,
+	paginate,
+	paginateCursor,
+	paginateLinks,
+	paginateTrackerLinks,
+	parseLinkHeader,
+	parseNextLink,
+	parseTrackerNextLink,
+	readNextLink,
+	type TrackerLinkOptions,
+	TrackerPaginationError,
+	type TrackerPaginationOptions,
+} from "./tracker/pagination.ts";
+export {
+	buildTrackerUrl,
 	request,
+	type TrackerApiVersion,
 	type TrackerErrorCode,
 	type TrackerHeaders,
 	type TrackerQuery,
 	type TrackerQueryValue,
+	type TrackerRawBody,
 	type TrackerRequestOptions,
+	type TrackerUrlVersion,
 } from "./tracker/request.ts";
 export type {
 	ExecuteTransitionResponse,

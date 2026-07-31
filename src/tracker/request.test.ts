@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { z } from "zod";
 import type { TrackerConfig } from "../config.ts";
 import {
+	buildTrackerUrl,
 	request,
 	TrackerApiError,
 	type TrackerRequestOptions,
@@ -107,6 +108,118 @@ describe("Tracker request layer", () => {
 
 		expect(broadResult).toEqual({ id: "issue-1" });
 		expect(specificResult).toEqual({ id: "issue-1" });
+	});
+
+	test("selects requested versions while preserving proxy prefixes", () => {
+		const proxyConfig = {
+			...config,
+			baseUrl: "https://tracker.example/proxy/v2/",
+		};
+
+		expect(buildTrackerUrl(config, "/issues", {}, "v3").href).toBe(
+			"https://tracker.example/v3/issues",
+		);
+		expect(buildTrackerUrl(proxyConfig, "/issues", {}, "v3").href).toBe(
+			"https://tracker.example/proxy/v3/issues",
+		);
+		expect(
+			buildTrackerUrl(proxyConfig, "/issues", {}, { version: "v3" }).href,
+		).toBe("https://tracker.example/proxy/v3/issues");
+		expect(buildTrackerUrl(proxyConfig, "/issues").href).toBe(
+			"https://tracker.example/proxy/v2/issues",
+		);
+		expect(
+			buildTrackerUrl(config, "https://other.example/v2/issues", {}, "v3").href,
+		).toBe("https://other.example/v2/issues");
+	});
+
+	test("sends FormData with a fetch-generated multipart boundary", async () => {
+		let receivedRequest: Request | undefined;
+		globalThis.fetch = (async (
+			input: string | URL | Request,
+			init: RequestInit | undefined,
+		) => {
+			receivedRequest = new Request(String(input), init);
+			return Response.json({ ok: true });
+		}) as unknown as typeof fetch;
+
+		const form = new FormData();
+		form.set("summary", "New issue");
+		await request(config, "/issues", {
+			method: "POST",
+			body: form,
+			schema: z.object({ ok: z.boolean() }),
+		});
+
+		expect(receivedRequest?.headers.get("content-type")).toMatch(
+			/^multipart\/form-data; boundary=/,
+		);
+		expect((await receivedRequest?.formData())?.get("summary")).toBe(
+			"New issue",
+		);
+	});
+
+	test("sends Blob raw and does not retry raw bodies", async () => {
+		let attempts = 0;
+		let receivedRequest: Request | undefined;
+		globalThis.fetch = (async (
+			input: string | URL | Request,
+			init: RequestInit | undefined,
+		) => {
+			attempts += 1;
+			receivedRequest = new Request(String(input), init);
+			return new Response("no retry", {
+				status: 429,
+				headers: { "Retry-After": "0" },
+			});
+		}) as unknown as typeof fetch;
+
+		const error = await requestError(() =>
+			request(config, "/upload", {
+				method: "POST",
+				rawBody: new Blob(["binary"], { type: "application/octet-stream" }),
+				retrySafeRead: true,
+			}),
+		);
+
+		expect(error.status).toBe(429);
+		expect(attempts).toBe(1);
+		expect(receivedRequest?.headers.get("content-type")).toBe(
+			"application/octet-stream",
+		);
+		expect(await receivedRequest?.text()).toBe("binary");
+	});
+
+	test("rejects ambiguous JSON and raw body options before fetch", async () => {
+		let attempts = 0;
+		globalThis.fetch = (async () => {
+			attempts += 1;
+			return Response.json({ ok: true });
+		}) as unknown as typeof fetch;
+
+		const error = await requestError(() =>
+			request(config, "/upload", {
+				method: "POST",
+				body: { metadata: true },
+				rawBody: new Blob(["binary"]),
+			}),
+		);
+
+		expect(error.message).toContain("cannot combine JSON and raw bodies");
+		expect(attempts).toBe(0);
+	});
+
+	test("keeps binary responses on the raw Response path", async () => {
+		globalThis.fetch = (async () =>
+			new Response(new Uint8Array([0, 1, 255]), {
+				headers: { "Content-Type": "application/octet-stream" },
+			})) as unknown as typeof fetch;
+
+		const response = await request(config, "/download");
+		expect(response).toBeInstanceOf(Response);
+		expect([
+			...new Uint8Array(await (response as Response).arrayBuffer()),
+		]).toEqual([0, 1, 255]);
 	});
 
 	test("sends a JSON body for POST and PATCH requests", async () => {
@@ -333,6 +446,7 @@ describe("Tracker request layer", () => {
 	test.each([
 		"POST",
 		"PATCH",
+		"DELETE",
 	])("never retries %s even with Retry-After", async (method) => {
 		let attempts = 0;
 		globalThis.fetch = (async () => {

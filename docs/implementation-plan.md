@@ -207,7 +207,7 @@ plan, and destructive commands require explicit confirmation.
 
 ### Phase 9: Resource API foundation
 
-Status: planned.
+Status: complete.
 
 Add explicit v2/v3 URL selection without changing the existing base URL
 contract, multipart `FormData`/`Blob` bodies, binary and empty responses,
