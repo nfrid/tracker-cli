@@ -208,7 +208,7 @@ export function registerCommentsCommands(
 		)
 		.option(
 			"--id <comment-id>",
-			"filter by comment ID",
+			"start after comment ID",
 			uniqueOptionValue("--id"),
 		)
 		.option("--json", "write a versioned JSON envelope")

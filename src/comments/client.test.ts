@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { TrackerConfig } from "../config.ts";
+import { TrackerApiError } from "../tracker/request.ts";
 import {
 	addComment,
 	deleteComment,
@@ -129,9 +130,56 @@ describe("comments service", () => {
 				await addComment("I", { text: "x" }, { config });
 				throw new Error("expected comment request to fail");
 			} catch (error) {
+				expect(error).toBeInstanceOf(TrackerApiError);
+				expect((error as TrackerApiError).status).toBe(response.status);
+				expect((error as TrackerApiError).responseBody).not.toContain(
+					"secret-token",
+				);
 				expect(String(error)).not.toContain("secret-token");
 			}
 		}
+	});
+
+	test("rejects throwing service option accessors before client resolution", async () => {
+		let getterCalls = 0;
+		const options = {};
+		Object.defineProperty(options, "limit", {
+			get() {
+				getterCalls += 1;
+				throw new Error("must not read");
+			},
+			enumerable: true,
+		});
+		const client = {
+			async request<_T>(_path: string, _options: Record<string, unknown>) {
+				throw new Error("client must not run");
+			},
+		};
+		Object.defineProperty(options, "client", {
+			value: client,
+			enumerable: true,
+		});
+		await expect(listComments("I", options as never)).rejects.toThrow(
+			/data property/,
+		);
+		expect(getterCalls).toBe(0);
+
+		const nested = { request: {} };
+		Object.defineProperty(nested.request, "maxRetries", {
+			get() {
+				getterCalls += 1;
+				throw new Error("must not read");
+			},
+			enumerable: true,
+		});
+		Object.defineProperty(nested, "client", {
+			value: client,
+			enumerable: true,
+		});
+		await expect(listComments("I", nested as never)).rejects.toThrow(
+			/data property/,
+		);
+		expect(getterCalls).toBe(0);
 	});
 
 	test("follows a relative Link from the actual response URL and stops at limit", async () => {

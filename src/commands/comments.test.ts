@@ -75,6 +75,36 @@ describe("comments command", () => {
 	});
 
 	test("rejects unsafe and ambiguous builder inputs", () => {
+		let getterCalls = 0;
+		const throwingText: Record<string, unknown> = {};
+		Object.defineProperty(throwingText, "text", {
+			get() {
+				getterCalls += 1;
+				throw new Error("must not read");
+			},
+			enumerable: true,
+		});
+		expect(() => buildAddCommentRequest("I", throwingText as never)).toThrow(
+			/data property/,
+		);
+		expect(getterCalls).toBe(0);
+
+		const unknown = { text: "x", secret: "do-not-leak" };
+		let unknownError: unknown;
+		try {
+			buildAddCommentRequest("I", unknown as never);
+		} catch (error) {
+			unknownError = error;
+		}
+		expect(String(unknownError)).toContain("secret");
+		expect(String(unknownError)).not.toContain("do-not-leak");
+		expect(() =>
+			buildListCommentsRequest("I", { secret: "x" } as never),
+		).toThrow(/secret/);
+		expect(() =>
+			buildAddCommentRequest("I", { text: "x" }, { secret: "x" } as never),
+		).toThrow(/secret/);
+
 		expect(() => buildAddCommentRequest("I", { text: "" })).toThrow();
 		expect(() =>
 			buildAddCommentRequest("I", { text: "x", attachmentIds: ["a", "a"] }),
@@ -85,6 +115,34 @@ describe("comments command", () => {
 				attachmentIds: ["bad\nvalue"],
 			}),
 		).toThrow(/control/);
+		expect(() =>
+			buildAddCommentRequest("I", { text: "x", attachmentIds: new Array(1) }),
+		).toThrow(/dense/);
+		const accessorIds = ["a"];
+		Object.defineProperty(accessorIds, "0", {
+			get() {
+				getterCalls += 1;
+				throw new Error("must not read");
+			},
+			enumerable: true,
+		});
+		expect(() =>
+			buildAddCommentRequest("I", {
+				text: "x",
+				attachmentIds: accessorIds,
+			}),
+		).toThrow(/accessor/);
+		expect(getterCalls).toBe(0);
+		const customIterator = ["a"];
+		Object.defineProperty(customIterator, Symbol.iterator, {
+			value: () => ["leak"][Symbol.iterator](),
+		});
+		expect(() =>
+			buildAddCommentRequest("I", {
+				text: "x",
+				attachmentIds: customIterator,
+			}),
+		).toThrow(/iterator/);
 		expect(() =>
 			buildAddCommentRequest("I", Object.create({ text: "x" })),
 		).toThrow(/plain object/);
@@ -120,6 +178,59 @@ describe("comments command", () => {
 			ok: false,
 			error: { code: "INVALID_ARGUMENT" },
 		});
+	});
+
+	test("rejects malformed CLI mutations before fetch with one safe JSON error", async () => {
+		const originalFetch = globalThis.fetch;
+		let fetchCalls = 0;
+		globalThis.fetch = (async () => {
+			fetchCalls += 1;
+			throw new Error("fetch must not run");
+		}) as unknown as typeof fetch;
+		const cases = [
+			["--json", "comments", "list", "I", "--limit=0"],
+			["comments", "--json", "list", "I", "--expand=bad"],
+			["comments", "list", "I", "--json", "--id=bad\nvalue"],
+			["--json", "comments", "list", "\n"],
+			["--json", "comments", "edit", "I", "\n", "--text=x", "--dry-run"],
+			[
+				"--json",
+				"comments",
+				"add",
+				"I",
+				"--text=x",
+				"--attachment-id=a",
+				"--attachment-id=a",
+				"--dry-run",
+			],
+			[
+				"--json",
+				"comments",
+				"add",
+				"I",
+				"--text=x",
+				"--notify-followers",
+				"--notify-followers",
+			],
+			["--json", "comments", "add", "I", "--text=a", "--text=b"],
+			["--json", "comments", "add", "I", "--text=x", "--dry-run", "--dry-run"],
+			["--json", "comments", "delete", "I", "C", "--confirm", "--confirm"],
+			["--json", "comments", "add", "I", "--text="],
+			["--json", "comments", "add", "I", "--wat", "x"],
+		];
+		try {
+			for (const args of cases) {
+				const result = output();
+				await expect(runCli(args, result.context)).rejects.toThrow();
+				expect(result.stdout().match(/"schemaVersion"/g)).toHaveLength(1);
+				expect(result.stderr()).toBe("");
+				expect(result.stdout()).not.toContain("test-token");
+				expect(result.stdout()).not.toContain("do-not-leak");
+			}
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+		expect(fetchCalls).toBe(0);
 	});
 
 	test("runs live operations with injected config and mocked fetch", async () => {
@@ -176,6 +287,34 @@ describe("comments command", () => {
 		}
 	});
 
+	test("preserves legacy issue comments field behavior", async () => {
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = (async () =>
+			new Response(JSON.stringify([]), {
+				status: 200,
+				headers: { "content-type": "application/json" },
+			})) as unknown as typeof fetch;
+		const result = output();
+		try {
+			await runCli(["--json", "issue", "I", "--fields", "comments"], {
+				...result.context,
+				config: {
+					env: {
+						YANDEX_TRACKER_BASE_URL: "https://tracker.example/v2",
+						YANDEX_TRACKER_TOKEN: "token",
+						YANDEX_TRACKER_ORG_ID: "org-1",
+					},
+				},
+			});
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+		expect(JSON.parse(result.stdout())).toMatchObject({
+			ok: true,
+			data: { comments: [] },
+		});
+	});
+
 	test("supports nested JSON and dry-run positions without a client", async () => {
 		for (const args of [
 			["--json", "comments", "add", "I", "--text", "x", "--dry-run"],
@@ -196,6 +335,25 @@ describe("comments command", () => {
 			expect(JSON.parse(result.stdout())).toMatchObject({
 				ok: true,
 				data: { method: "POST", path: "/issues/I/comments" },
+			});
+		}
+		for (const [args, method, path] of [
+			[
+				["--json", "comments", "edit", "I", "C", "--text=x", "--dry-run"],
+				"PATCH",
+				"/issues/I/comments/C",
+			],
+			[
+				["comments", "--json", "delete", "I", "C", "--dry-run"],
+				"DELETE",
+				"/issues/I/comments/C",
+			],
+		] as const) {
+			const result = output();
+			await runCli([...args], result.context);
+			expect(JSON.parse(result.stdout())).toMatchObject({
+				ok: true,
+				data: { method, path },
 			});
 		}
 	});

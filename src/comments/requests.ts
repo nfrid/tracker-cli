@@ -31,13 +31,23 @@ export function buildListCommentsRequest(
 	input: ListCommentsRequestInput = {},
 ): BuiltListCommentsRequest {
 	const normalizedIssue = normalizeIssueIdentifier(issue);
-	assertPlainInput(input, "List comments options");
+	assertPlainDataRecord(input, "List comments options");
+	rejectUnknownKeys(
+		input,
+		["expand", "perPage", "id"],
+		"List comments options",
+	);
+	const expand = readDataProperty(input, "expand");
+	const perPage = readDataProperty(input, "perPage");
+	const id = readDataProperty(input, "id");
 	const query: BuiltListCommentsRequest["query"] = {
-		perPage: normalizePerPage(input.perPage),
+		perPage: normalizePerPage(perPage.present ? perPage.value : undefined),
 	};
-	if (input.expand !== undefined) query.expand = normalizeExpand(input.expand);
-	if (input.id !== undefined) {
-		query.id = normalizeOpaqueIdentifier(input.id);
+	if (expand.present && expand.value !== undefined) {
+		query.expand = normalizeExpand(expand.value);
+	}
+	if (id.present && id.value !== undefined) {
+		query.id = normalizeOpaqueIdentifier(id.value);
 	}
 	return {
 		method: "GET",
@@ -54,17 +64,21 @@ export function buildAddCommentRequest(
 ): BuiltAddCommentRequest {
 	const normalizedIssue = normalizeIssueIdentifier(issue);
 	const parsed = normalizeCommentInput(input, true);
-	assertPlainInput(options, "Add comment request options");
-	if (
-		Object.hasOwn(input, "notifyFollowers") &&
-		Object.hasOwn(options, "notifyFollowers")
-	) {
+	assertPlainDataRecord(options, "Add comment request options");
+	rejectUnknownKeys(
+		options,
+		["notifyFollowers"],
+		"Add comment request options",
+	);
+	const inputNotify = readDataProperty(input, "notifyFollowers");
+	const optionNotify = readDataProperty(options, "notifyFollowers");
+	if (inputNotify.present && optionNotify.present) {
 		throw invalidArgument("notifyFollowers may be supplied only once.");
 	}
 	// The official v3 contract places isAddToFollowers in the query parameter
 	// section, before the request body; it is not part of JSON body input.
-	const notifyFollowers = Object.hasOwn(options, "notifyFollowers")
-		? options.notifyFollowers
+	const notifyFollowers = optionNotify.present
+		? optionNotify.value
 		: parsed.notifyFollowers;
 	if (notifyFollowers !== undefined && typeof notifyFollowers !== "boolean") {
 		throw invalidArgument("notifyFollowers must be a boolean.");
@@ -140,19 +154,27 @@ function normalizeCommentInput(
 	input: unknown,
 	allowNotifyFollowers: boolean,
 ): { body: JsonObject; notifyFollowers?: boolean } {
-	assertPlainInput(input, "Comment input");
-	const value = input as Record<string, unknown>;
+	assertPlainDataRecord(input, "Comment input");
+	rejectUnknownKeys(
+		input,
+		allowNotifyFollowers
+			? ["text", "attachmentIds", "markupType", "notifyFollowers"]
+			: ["text", "attachmentIds", "markupType"],
+		"Comment input",
+	);
+	const text = readDataProperty(input, "text");
+	const attachmentIdsValue = readDataProperty(input, "attachmentIds");
+	const markupType = readDataProperty(input, "markupType");
+	const notifyFollowers = readDataProperty(input, "notifyFollowers");
 	const body: JsonObject = {
-		text: normalizeCommentText(value.text),
+		text: normalizeCommentText(text.present ? text.value : undefined),
 	};
 
-	if (Object.hasOwn(value, "attachmentIds")) {
-		const attachmentIds = value.attachmentIds;
-		if (!Array.isArray(attachmentIds)) {
-			throw invalidArgument("attachmentIds must be an array.");
-		}
+	if (attachmentIdsValue.present) {
+		const attachmentIds = attachmentIdsValue.value;
+		const values = readAttachmentIdValues(attachmentIds);
 		const normalized: string[] = [];
-		for (const attachmentId of attachmentIds) {
+		for (const attachmentId of values) {
 			const id = normalizeAttachmentIdentifier(attachmentId);
 			if (normalized.includes(id)) {
 				throw invalidArgument("Attachment IDs must be unique.");
@@ -162,29 +184,29 @@ function normalizeCommentInput(
 		body.attachmentIds = normalized;
 	}
 
-	if (Object.hasOwn(value, "markupType")) {
+	if (markupType.present) {
 		if (
-			typeof value.markupType !== "string" ||
-			value.markupType.trim() === ""
+			typeof markupType.value !== "string" ||
+			markupType.value.trim() === ""
 		) {
 			throw invalidArgument("markupType must be a non-empty string.");
 		}
-		if (hasControlCharacters(value.markupType)) {
+		if (hasControlCharacters(markupType.value)) {
 			throw invalidArgument("markupType must not contain control characters.");
 		}
-		body.markupType = value.markupType;
+		body.markupType = markupType.value;
 	}
 
-	if (Object.hasOwn(value, "notifyFollowers")) {
+	if (notifyFollowers.present) {
 		if (!allowNotifyFollowers) {
 			throw invalidArgument(
 				"notifyFollowers is only supported when adding a comment.",
 			);
 		}
-		if (typeof value.notifyFollowers !== "boolean") {
+		if (typeof notifyFollowers.value !== "boolean") {
 			throw invalidArgument("notifyFollowers must be a boolean.");
 		}
-		return { body, notifyFollowers: value.notifyFollowers };
+		return { body, notifyFollowers: notifyFollowers.value };
 	}
 
 	return { body };
@@ -224,7 +246,7 @@ function normalizePerPage(value: unknown): number {
 	return value as number;
 }
 
-function assertPlainInput(
+export function assertPlainDataRecord(
 	value: unknown,
 	label: string,
 ): asserts value is Record<string, unknown> {
@@ -236,6 +258,89 @@ function assertPlainInput(
 	) {
 		throw invalidArgument(`${label} must be a plain object.`);
 	}
+	for (const key of Reflect.ownKeys(value)) {
+		const descriptor = Object.getOwnPropertyDescriptor(value, key);
+		if (descriptor === undefined) continue;
+		if (descriptor.get !== undefined || descriptor.set !== undefined) {
+			throw invalidArgument(
+				`${label} property ${safeKeyName(key)} must be a data property.`,
+			);
+		}
+	}
+}
+
+function rejectUnknownKeys(
+	value: Record<string, unknown>,
+	allowed: readonly string[],
+	label: string,
+): void {
+	const accepted = new Set(allowed);
+	for (const key of Object.keys(value)) {
+		if (!accepted.has(key)) {
+			throw invalidArgument(`Unknown ${label} key: ${safeKeyName(key)}.`);
+		}
+	}
+}
+
+export function readDataProperty(
+	value: Record<string, unknown>,
+	key: string,
+): { present: boolean; value?: unknown } {
+	const descriptor = Object.getOwnPropertyDescriptor(value, key);
+	if (descriptor === undefined) return { present: false };
+	if (descriptor.get !== undefined || descriptor.set !== undefined) {
+		throw invalidArgument(
+			`Property ${safeKeyName(key)} must be a data property.`,
+		);
+	}
+	return { present: true, value: descriptor.value };
+}
+
+function readAttachmentIdValues(value: unknown): unknown[] {
+	if (
+		!Array.isArray(value) ||
+		Object.getPrototypeOf(value) !== Array.prototype
+	) {
+		throw invalidArgument("attachmentIds must be a normal array.");
+	}
+	for (const key of Reflect.ownKeys(value)) {
+		const descriptor = Object.getOwnPropertyDescriptor(value, key);
+		if (descriptor === undefined) continue;
+		if (descriptor.get !== undefined || descriptor.set !== undefined) {
+			throw invalidArgument(
+				"attachmentIds must not contain accessor properties.",
+			);
+		}
+		if (key === Symbol.iterator) {
+			throw invalidArgument("attachmentIds must not define a custom iterator.");
+		}
+	}
+	const length = Object.getOwnPropertyDescriptor(value, "length")?.value;
+	if (!Number.isSafeInteger(length) || length < 0) {
+		throw invalidArgument("attachmentIds must be a dense array.");
+	}
+	const result: unknown[] = [];
+	for (let index = 0; index < length; index += 1) {
+		const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+		if (descriptor === undefined || !Object.hasOwn(descriptor, "value")) {
+			throw invalidArgument("attachmentIds must be a dense array.");
+		}
+		result.push(descriptor.value);
+	}
+	return result;
+}
+
+function safeKeyName(key: string | symbol): string {
+	const raw = typeof key === "symbol" ? key.toString() : key;
+	let result = "";
+	for (const character of raw) {
+		const code = character.codePointAt(0) ?? 0;
+		result +=
+			code <= 0x1f || (code >= 0x7f && code <= 0x9f)
+				? `\\u${code.toString(16).padStart(4, "0")}`
+				: character;
+	}
+	return result;
 }
 
 function hasControlCharacters(value: string): boolean {

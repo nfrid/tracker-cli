@@ -10,12 +10,14 @@ import {
 	request as trackerRequest,
 } from "../tracker/request.ts";
 import {
+	assertPlainDataRecord,
 	buildAddCommentRequest,
 	buildDeleteCommentRequest,
 	buildEditCommentRequest,
 	buildListCommentsRequest,
 	normalizeCommentLimit,
 	normalizeCommentPageSize,
+	readDataProperty,
 } from "./requests.ts";
 import {
 	type Comment,
@@ -70,7 +72,7 @@ export async function listComments(
 	issue: string,
 	options: ListCommentsOptions = {},
 ): Promise<Comment[]> {
-	assertOptions(options, "List comments options");
+	assertServiceOptions(options, "List comments options");
 	const limit = normalizeCommentLimit(
 		options.limit === undefined ? DEFAULT_COMMENTS_LIMIT : options.limit,
 	);
@@ -121,7 +123,7 @@ export async function addComment(
 	input: AddCommentInput,
 	options: AddCommentOptions = {},
 ): Promise<Comment> {
-	assertOptions(options, "Add comment options");
+	assertServiceOptions(options, "Add comment options");
 	const built = buildAddCommentRequest(issue, input);
 	const client = resolveClient(options);
 	const result = await client.request<Comment>(built.path, {
@@ -143,7 +145,7 @@ export async function editComment(
 	input: EditCommentInput,
 	options: EditCommentOptions = {},
 ): Promise<Comment> {
-	assertOptions(options, "Edit comment options");
+	assertServiceOptions(options, "Edit comment options");
 	const built = buildEditCommentRequest(issue, commentId, input);
 	const client = resolveClient(options);
 	const result = await client.request<Comment>(built.path, {
@@ -163,7 +165,7 @@ export async function deleteComment(
 	commentId: string,
 	options: DeleteCommentOptions = {},
 ): Promise<null> {
-	assertOptions(options, "Delete comment options");
+	assertServiceOptions(options, "Delete comment options");
 	const built = buildDeleteCommentRequest(issue, commentId);
 	const client = resolveClient(options);
 	await client.request(built.path, {
@@ -223,20 +225,33 @@ function resolveClient(options: CommentsServiceOptions): CommentsRequestClient {
 function requestControls(
 	options: CommentsServiceOptions,
 ): CommentRequestControls {
+	assertServiceOptions(options, "Comment service options");
+	const request = readDataProperty(options, "request");
+	const controls = readDataProperty(options, "controls");
 	return {
-		...(options.request ?? {}),
-		...(options.controls ?? {}),
-		...(options.headers === undefined ? {} : { headers: options.headers }),
-		...(options.timeoutMs === undefined
-			? {}
-			: { timeoutMs: options.timeoutMs }),
-		...(options.signal === undefined ? {} : { signal: options.signal }),
-		...(options.maxRetries === undefined
-			? {}
-			: { maxRetries: options.maxRetries }),
-		...(options.maxRetryDelayMs === undefined
-			? {}
-			: { maxRetryDelayMs: options.maxRetryDelayMs }),
+		...(request.value as CommentRequestControls | undefined),
+		...(controls.value as CommentRequestControls | undefined),
+		...(readDataProperty(options, "headers").present
+			? {
+					headers: readDataProperty(options, "headers")
+						.value as CommentRequestControls["headers"],
+				}
+			: {}),
+		...(readDataProperty(options, "timeoutMs").present
+			? { timeoutMs: readDataProperty(options, "timeoutMs").value as number }
+			: {}),
+		...(readDataProperty(options, "signal").present
+			? { signal: readDataProperty(options, "signal").value as AbortSignal }
+			: {}),
+		...(readDataProperty(options, "maxRetries").present
+			? { maxRetries: readDataProperty(options, "maxRetries").value as number }
+			: {}),
+		...(readDataProperty(options, "maxRetryDelayMs").present
+			? {
+					maxRetryDelayMs: readDataProperty(options, "maxRetryDelayMs")
+						.value as number,
+				}
+			: {}),
 	};
 }
 
@@ -272,21 +287,129 @@ function requireComment(value: unknown): Comment {
 	return commentSchema.parse(value);
 }
 
-function assertOptions(
+function assertServiceOptions(
 	value: unknown,
 	label: string,
 ): asserts value is Record<string, unknown> {
-	if (
-		value === null ||
-		typeof value !== "object" ||
-		Array.isArray(value) ||
-		Object.getPrototypeOf(value) !== Object.prototype
-	) {
-		throw new CliError(
-			`${label} must be a plain object.`,
-			1,
-			"INVALID_ARGUMENT",
-		);
+	assertPlainDataRecord(value, label);
+	for (const nestedName of ["request", "controls"] as const) {
+		const nested = readDataProperty(value, nestedName);
+		if (nested.present && nested.value !== undefined) {
+			assertPlainDataRecord(nested.value, `${label}.${nestedName}`);
+			const headers = readDataProperty(nested.value, "headers");
+			if (headers.present) {
+				assertSafeHeaders(headers.value, `${label}.${nestedName}.headers`);
+			}
+		}
+	}
+	const headers = readDataProperty(value, "headers");
+	if (headers.present) assertSafeHeaders(headers.value, `${label}.headers`);
+	const config = readDataProperty(value, "config");
+	if (config.present && config.value !== undefined) {
+		assertPlainDataRecord(config.value, `${label}.config`);
+	}
+}
+
+function assertSafeHeaders(value: unknown, label: string): void {
+	if (value === undefined || value instanceof Headers) return;
+	if (Array.isArray(value)) {
+		if (Object.getPrototypeOf(value) !== Array.prototype) {
+			throw new CliError(
+				`${label} must be a normal array.`,
+				1,
+				"INVALID_ARGUMENT",
+			);
+		}
+		assertSafeArrayDescriptors(value, label);
+		const length = Object.getOwnPropertyDescriptor(value, "length")?.value;
+		if (!Number.isSafeInteger(length) || length < 0) {
+			throw new CliError(
+				`${label} must be a dense array.`,
+				1,
+				"INVALID_ARGUMENT",
+			);
+		}
+		for (let index = 0; index < length; index += 1) {
+			const pair = Object.getOwnPropertyDescriptor(value, String(index));
+			if (pair === undefined || !Object.hasOwn(pair, "value")) {
+				throw new CliError(
+					`${label} must be a dense array.`,
+					1,
+					"INVALID_ARGUMENT",
+				);
+			}
+			if (
+				!Array.isArray(pair.value) ||
+				Object.getPrototypeOf(pair.value) !== Array.prototype
+			) {
+				throw new CliError(
+					`${label} entries must be normal arrays.`,
+					1,
+					"INVALID_ARGUMENT",
+				);
+			}
+			assertSafeArrayDescriptors(pair.value, `${label} entry`);
+			const pairLength = Object.getOwnPropertyDescriptor(
+				pair.value,
+				"length",
+			)?.value;
+			if (pairLength !== 2) {
+				throw new CliError(
+					`${label} entries must contain two values.`,
+					1,
+					"INVALID_ARGUMENT",
+				);
+			}
+			for (let pairIndex = 0; pairIndex < 2; pairIndex += 1) {
+				const item = Object.getOwnPropertyDescriptor(
+					pair.value,
+					String(pairIndex),
+				);
+				if (
+					item === undefined ||
+					!Object.hasOwn(item, "value") ||
+					typeof item.value !== "string"
+				) {
+					throw new CliError(
+						`${label} entries must be string data values.`,
+						1,
+						"INVALID_ARGUMENT",
+					);
+				}
+			}
+		}
+		return;
+	}
+	assertPlainDataRecord(value, label);
+	for (const key of Object.keys(value)) {
+		const item = readDataProperty(value, key);
+		if (typeof item.value !== "string") {
+			throw new CliError(
+				`${label} values must be strings.`,
+				1,
+				"INVALID_ARGUMENT",
+			);
+		}
+	}
+}
+
+function assertSafeArrayDescriptors(value: unknown[], label: string): void {
+	for (const key of Reflect.ownKeys(value)) {
+		const descriptor = Object.getOwnPropertyDescriptor(value, key);
+		if (descriptor?.get !== undefined || descriptor?.set !== undefined) {
+			throw new CliError(
+				`${label} must not contain accessor properties.`,
+				1,
+				"INVALID_ARGUMENT",
+			);
+		}
+		if (key === Symbol.iterator) {
+			throw new CliError(
+				`${label} must not define a custom iterator.`,
+				1,
+				"INVALID_ARGUMENT",
+			);
+		}
 	}
 }
 
