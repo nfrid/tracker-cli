@@ -6,9 +6,29 @@ import {
 	readContentDispositionFilename,
 	sanitizeFilename,
 } from "./filenames.ts";
-import { writeAttachmentResponse } from "./files.ts";
+import { writeAll, writeAttachmentResponse } from "./files.ts";
 
 describe("attachment filename and filesystem safety", () => {
+	test("loops short writes and rejects zero writes", async () => {
+		const chunks: number[] = [];
+		let calls = 0;
+		await writeAll(
+			{
+				write(data) {
+					calls += 1;
+					const amount = Math.min(2, data.byteLength);
+					chunks.push(amount);
+					return { bytesWritten: amount };
+				},
+			},
+			new Uint8Array([1, 2, 3, 4, 5]),
+		);
+		expect(calls).toBe(3);
+		expect(chunks).toEqual([2, 2, 1]);
+		await expect(
+			writeAll({ write: () => ({ bytesWritten: 0 }) }, new Uint8Array([1])),
+		).rejects.toThrow();
+	});
 	test("falls back safely for malformed content disposition and sanitizes traversal", () => {
 		expect(
 			readContentDispositionFilename(

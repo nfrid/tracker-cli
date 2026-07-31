@@ -1,12 +1,14 @@
 import { CliError } from "../errors.ts";
 
-/** Read a filename without throwing on malformed RFC 5987 or quoted input. */
+const MAX_FILENAME_BYTES = 240;
+
+/** Parse Content-Disposition parameters without splitting quoted semicolons. */
 export function readContentDispositionFilename(
 	headers: Headers,
 ): string | undefined {
 	const value = headers.get("content-disposition");
 	if (!value) return undefined;
-	const parameters = parseDispositionParameters(value);
+	const parameters = tokenizeDisposition(value);
 	const extended = parameters.get("filename*");
 	if (extended !== undefined) {
 		const decoded = decodeExtendedFilename(extended);
@@ -16,75 +18,48 @@ export function readContentDispositionFilename(
 	return plain === undefined || plain === "" ? undefined : plain;
 }
 
-/**
- * Make an API or user filename a single safe, visible path component. This
- * deliberately does not use basename: slash and backslash are unsafe data.
- */
 export function sanitizeFilename(filename: string): string {
 	if (typeof filename !== "string") return "attachment";
 	let result = "";
 	for (const character of filename) {
 		const code = character.codePointAt(0) ?? 0;
 		result +=
-			character === "/" ||
-			character === "\\" ||
-			(code >= 0 && code <= 0x1f) ||
-			(code >= 0x7f && code <= 0x9f)
+			isUnsafeCharacter(character, code) || hasUnpairedSurrogate(character)
 				? "_"
 				: character;
 	}
-	result = result.replace(/[. ]+$/g, "").trim();
-	if (result === "" || result === "." || result === "..") result = "attachment";
+	result = trimUnsafeEnding(result);
+	if (!result || result === "." || result === "..") result = "attachment";
 	if (result.startsWith(".")) result = `_${result.slice(1)}`;
 	if (isReservedWindowsName(result)) result = `_${result}`;
-	// Keep a useful Unicode name while staying within common filesystem limits.
-	if (result.length > 240) result = result.slice(0, 240);
-	return result || "attachment";
+	result = truncateUtf8(result);
+	result = trimUnsafeEnding(result);
+	if (!result || result === "." || result === ".." || result.startsWith("."))
+		result = "attachment";
+	if (isReservedWindowsName(result)) result = `_${result}`;
+	return truncateUtf8(result) || "attachment";
 }
 
 export function normalizeAttachmentFilename(value: unknown): string {
-	if (typeof value !== "string" || value.length === 0) {
-		throw new CliError(
-			"Attachment filename must be a non-empty safe string.",
-			1,
-			"INVALID_ARGUMENT",
-		);
+	if (
+		typeof value !== "string" ||
+		value.length === 0 ||
+		hasUnpairedSurrogate(value)
+	) {
+		throw unsafeFilename();
 	}
 	for (const character of value) {
 		const code = character.codePointAt(0) ?? 0;
-		if (
-			character === "/" ||
-			character === "\\" ||
-			(code >= 0 && code <= 0x1f) ||
-			(code >= 0x7f && code <= 0x9f)
-		) {
-			throw new CliError(
-				"Attachment filename contains unsafe characters.",
-				1,
-				"INVALID_ARGUMENT",
-			);
-		}
+		if (isUnsafeCharacter(character, code)) throw unsafeFilename();
 	}
-	if (value === "." || value === ".." || value.startsWith(".")) {
-		throw new CliError(
-			"Attachment filename must not be a hidden path.",
-			1,
-			"INVALID_ARGUMENT",
-		);
-	}
-	if (/[. ]$/.test(value) || isReservedWindowsName(value)) {
-		throw new CliError(
-			"Attachment filename has an unsafe trailing or reserved name.",
-			1,
-			"INVALID_ARGUMENT",
-		);
-	}
-	if (value.length > 240) {
-		throw new CliError(
-			"Attachment filename is too long.",
-			1,
-			"INVALID_ARGUMENT",
-		);
+	if (value === "." || value === ".." || value.startsWith("."))
+		throw unsafeFilename();
+	if (
+		/[. ]$/.test(value) ||
+		isReservedWindowsName(value) ||
+		utf8Bytes(value) > MAX_FILENAME_BYTES
+	) {
+		throw unsafeFilename();
 	}
 	return value;
 }
@@ -103,20 +78,42 @@ export function ensureExtension(filename: string, headers: Headers): string {
 	return extension ? `${filename}${extension}` : filename;
 }
 
-function parseDispositionParameters(value: string): Map<string, string> {
+function tokenizeDisposition(value: string): Map<string, string> {
 	const result = new Map<string, string>();
-	const parts = value.split(";");
-	for (let index = 1; index < parts.length; index += 1) {
-		const part = parts[index]?.trim();
-		if (!part) continue;
-		const equals = part.indexOf("=");
-		if (equals <= 0) continue;
-		const name = part.slice(0, equals).trim().toLowerCase();
-		let item = part.slice(equals + 1).trim();
-		if (item.startsWith('"') && item.endsWith('"') && item.length >= 2) {
-			item = item.slice(1, -1).replace(/\\([\\"])/g, "$1");
+	let start = 0;
+	let quoted = false;
+	let escaped = false;
+	for (let index = 0; index <= value.length; index += 1) {
+		const character = value[index];
+		if (escaped) {
+			escaped = false;
+			continue;
 		}
-		if (name === "filename" || name === "filename*") result.set(name, item);
+		if (quoted && character === "\\") {
+			escaped = true;
+			continue;
+		}
+		if (character === '"') {
+			quoted = !quoted;
+			continue;
+		}
+		if (character !== ";" && index !== value.length) continue;
+		if (!quoted) {
+			const part = value.slice(start, index).trim();
+			const equals = part.indexOf("=");
+			if (equals > 0) {
+				const name = part.slice(0, equals).trim().toLowerCase();
+				let item = part.slice(equals + 1).trim();
+				if (item.startsWith('"') && item.endsWith('"') && item.length >= 2) {
+					item = item.slice(1, -1).replace(/\\([\\"])/g, "$1");
+				} else if (item.includes('"') || item.includes("\\")) {
+					item = "";
+				}
+				if ((name === "filename" || name === "filename*") && item)
+					result.set(name, item);
+			}
+			start = index + 1;
+		}
 	}
 	return result;
 }
@@ -128,12 +125,49 @@ function decodeExtendedFilename(value: string): string | undefined {
 	if (charset !== "utf-8" && charset !== "") return undefined;
 	try {
 		const decoded = decodeURIComponent(match[2]);
-		return decoded || undefined;
+		return hasUnpairedSurrogate(decoded) ? undefined : decoded || undefined;
 	} catch {
 		return undefined;
 	}
 }
 
+function isUnsafeCharacter(character: string, code: number): boolean {
+	return (
+		'/\\<>:"|?*'.includes(character) ||
+		(code >= 0 && code <= 0x1f) ||
+		(code >= 0x7f && code <= 0x9f)
+	);
+}
+function hasUnpairedSurrogate(value: string): boolean {
+	for (let index = 0; index < value.length; index += 1) {
+		const code = value.charCodeAt(index);
+		if (code >= 0xd800 && code <= 0xdbff) {
+			const next = value.charCodeAt(index + 1);
+			if (next >= 0xdc00 && next <= 0xdfff) {
+				index += 1;
+				continue;
+			}
+			return true;
+		}
+		if (code >= 0xdc00 && code <= 0xdfff) return true;
+	}
+	return false;
+}
+function trimUnsafeEnding(value: string): string {
+	return value.replace(/[. ]+$/g, "").trim();
+}
+function utf8Bytes(value: string): number {
+	return new TextEncoder().encode(value).byteLength;
+}
+function truncateUtf8(value: string): string {
+	if (utf8Bytes(value) <= MAX_FILENAME_BYTES) return value;
+	let result = "";
+	for (const character of value) {
+		if (utf8Bytes(result + character) > MAX_FILENAME_BYTES) break;
+		result += character;
+	}
+	return result;
+}
 function isReservedWindowsName(value: string): boolean {
 	const stem = value.split(".")[0]?.toUpperCase();
 	return (
@@ -145,7 +179,9 @@ function isReservedWindowsName(value: string): boolean {
 		/^LPT[1-9]$/.test(stem ?? "")
 	);
 }
-
+function unsafeFilename(): CliError {
+	return new CliError("Attachment filename is unsafe.", 1, "INVALID_ARGUMENT");
+}
 export function isJsonResponse(response: Response): boolean {
 	return (
 		response.headers.get("content-type")?.includes("application/json") ?? false

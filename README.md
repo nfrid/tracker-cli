@@ -44,6 +44,9 @@ tracker-cli attachments upload-temp --file ./report.pdf --dry-run --json
 tracker-cli attachments download BTB-123 42 --dir ./downloads
 tracker-cli attachments delete BTB-123 42 --confirm
 tracker-cli config show --json
+
+`list`, `upload`, `upload-temp`, `download`, and `delete` are reserved attachment
+operation names; use the official subcommands when an issue key matches one.
 tracker-cli config check
 tracker-cli search --queue BTB --status Open --limit 20
 tracker-cli search --query 'Queue: BTB OR Status: Open' --fields key,summary

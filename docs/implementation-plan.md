@@ -236,14 +236,6 @@ legacy markdown-linked downloader. Upload dry-runs stat only and print a
 multipart plan without paths or bytes. Download and legacy writes use safe
 exclusive files with sanitized names and deterministic collision suffixes.
 
-Keep `attachments <issue>` as the legacy markdown-linked downloader while adding
-official list, one-file issue and temporary upload, direct download, and
-confirmed delete operations. Multipart output and errors never expose file
-contents, and downloaded filenames remain traversal- and overwrite-safe.
-
-Phase 11 is complete. Worklogs, issue links, checklists, and sprints remain
-planned.
-
 ### Phase 12: Worklogs
 
 Status: planned.

@@ -21,6 +21,7 @@ export {
 	buildUploadTemporaryAttachmentPlan,
 	buildUploadTemporaryAttachmentRequest,
 	normalizeAttachmentIdentifier,
+	type UploadAttachmentPlanInput,
 } from "./requests.ts";
 export {
 	type Attachment,

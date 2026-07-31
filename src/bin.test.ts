@@ -12,6 +12,31 @@ type CliProcessResult = {
 const binPath = new URL("./bin.ts", import.meta.url).pathname;
 
 describe("bin JSON and human error routing", () => {
+	test("preflights live attachment delete and duplicate upload flags before env loading", async () => {
+		for (const args of [
+			["--json", "attachments", "delete", "I", "A"],
+			[
+				"--json",
+				"attachments",
+				"upload-temp",
+				"--file=/missing",
+				"--file=/missing",
+				"--dry-run",
+			],
+		]) {
+			let loads = 0;
+			const result = await runMain(args, async () => {
+				loads += 1;
+			});
+			expect(result.exitCode).not.toBe(0);
+			expect(loads).toBe(0);
+			expect(JSON.parse(result.stdout)).toMatchObject({
+				ok: false,
+				error: { code: "INVALID_ARGUMENT" },
+			});
+		}
+	});
+
 	test("preflights live comments delete confirmation before env loading", async () => {
 		for (const args of [
 			["--json", "comments", "delete"],

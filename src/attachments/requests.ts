@@ -70,47 +70,79 @@ export function buildDeleteAttachmentRequest(
 	};
 }
 
+export type UploadAttachmentPlanInput = {
+	filename?: string;
+	multipartName: string;
+	size: number;
+	type?: string;
+};
+
 export function buildUploadAttachmentPlan(
 	issue: string,
-	input: { filename: string; size: number; type?: string },
+	input: UploadAttachmentPlanInput,
 ): BuiltAttachmentUploadPlan {
+	const parsed = normalizePlanInput(input);
 	return buildUploadPlan(
-		buildUploadAttachmentRequest(issue, { filename: input.filename }),
-		input,
+		buildUploadAttachmentRequest(
+			issue,
+			parsed.filename === undefined ? {} : { filename: parsed.filename },
+		),
+		parsed,
 	);
 }
 
-export function buildUploadTemporaryAttachmentPlan(input: {
-	filename: string;
-	size: number;
-	type?: string;
-}): BuiltAttachmentUploadPlan {
+export function buildUploadTemporaryAttachmentPlan(
+	input: UploadAttachmentPlanInput,
+): BuiltAttachmentUploadPlan {
+	const parsed = normalizePlanInput(input);
 	return buildUploadPlan(
-		buildUploadTemporaryAttachmentRequest({ filename: input.filename }),
-		input,
+		buildUploadTemporaryAttachmentRequest(
+			parsed.filename === undefined ? {} : { filename: parsed.filename },
+		),
+		parsed,
 	);
 }
 
 function buildUploadPlan(
 	request: BuiltUploadAttachmentRequest,
-	input: { filename: string; size: number; type?: string },
+	input: UploadAttachmentPlanInput,
 ): BuiltAttachmentUploadPlan {
-	if (!Number.isSafeInteger(input.size) || input.size < 0) {
-		throw invalidArgument(
-			"Attachment file size must be a non-negative integer.",
-		);
-	}
-	if (input.type !== undefined && typeof input.type !== "string") {
-		throw invalidArgument("Attachment file type must be a string.");
-	}
 	return {
 		...request,
 		multipart: {
 			field: "file",
-			name: normalizeAttachmentFilename(input.filename),
+			name: input.multipartName,
 			size: input.size,
 			...(input.type ? { type: input.type } : {}),
 		},
+	};
+}
+
+function normalizePlanInput(value: unknown): UploadAttachmentPlanInput {
+	assertPlainDataRecord(value, "Attachment upload plan input");
+	rejectUnknownKeys(
+		value,
+		["filename", "multipartName", "size", "type"],
+		"Attachment upload plan input",
+	);
+	const filename = readDataProperty(value, "filename").value;
+	const multipartName = normalizeAttachmentFilename(
+		readDataProperty(value, "multipartName").value,
+	);
+	const size = readDataProperty(value, "size").value;
+	const type = readDataProperty(value, "type").value;
+	if (filename !== undefined) normalizeAttachmentFilename(filename);
+	if (!Number.isSafeInteger(size) || (size as number) < 0)
+		throw invalidArgument(
+			"Attachment file size must be a non-negative integer.",
+		);
+	if (type !== undefined && typeof type !== "string")
+		throw invalidArgument("Attachment file type must be a string.");
+	return {
+		...(filename === undefined ? {} : { filename: filename as string }),
+		multipartName,
+		size: size as number,
+		...(type ? { type } : {}),
 	};
 }
 

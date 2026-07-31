@@ -1,5 +1,6 @@
 import { getTrackerConfig, type TrackerConfig } from "../config.ts";
 import { CliError } from "../errors.ts";
+import { normalizeOpaqueIdentifier } from "../tracker/identifiers.ts";
 import {
 	isValidTrackerHeaders,
 	type TrackerRequestOptions,
@@ -92,16 +93,14 @@ export async function listAttachments(
 		"limit",
 	]);
 	const limit = normalizeLimit(readDataProperty(options, "limit").value);
+	const built = buildListAttachmentsRequest(issue);
 	const client = resolveClient(options);
-	const result = await client.request<Attachment[]>(
-		buildListAttachmentsRequest(issue).path,
-		{
-			...requestControls(options),
-			method: "GET",
-			version: "v3",
-			schema: attachmentsResponseSchema,
-		},
-	);
+	const result = await client.request<Attachment[]>(built.path, {
+		...requestControls(options),
+		method: "GET",
+		version: "v3",
+		schema: attachmentsResponseSchema,
+	});
 	if (!Array.isArray(result)) throw invalidResponse();
 	return result.slice(0, limit);
 }
@@ -131,8 +130,8 @@ export async function deleteAttachment(
 	options: DeleteAttachmentOptions = {},
 ): Promise<null> {
 	assertServiceOptions(options, "Delete attachment options", SHARED_KEYS);
-	const client = resolveClient(options);
 	const built = buildDeleteAttachmentRequest(issue, fileId);
+	const client = resolveClient(options);
 	await client.request(built.path, {
 		...requestControls(options),
 		method: "DELETE",
@@ -147,6 +146,8 @@ export async function downloadAttachment(
 	fileId: string,
 	options: DownloadAttachmentOptions = {},
 ): Promise<AttachmentDownloadMetadata> {
+	const normalizedIssue = normalizeOpaqueIdentifier(issue);
+	const normalizedFileId = normalizeOpaqueIdentifier(fileId);
 	assertServiceOptions(options, "Download attachment options", [
 		...SHARED_KEYS,
 		"filename",
@@ -162,14 +163,16 @@ export async function downloadAttachment(
 			...copySharedOptions(options),
 			limit: DEFAULT_ATTACHMENT_LIMIT,
 		});
-		const matches = items.filter((item) => String(item.id) === fileId);
+		const matches = items.filter(
+			(item) => String(item.id) === normalizedFileId,
+		);
 		if (matches.length !== 1) {
 			throw new CliError(
 				matches.length === 0
 					? "Attachment ID was not found in issue metadata."
 					: "Attachment ID was not unique in issue metadata.",
 				1,
-				"API_ERROR",
+				matches.length === 0 ? "NOT_FOUND" : "API_ERROR",
 			);
 		}
 		const match = matches[0];
@@ -181,20 +184,27 @@ export async function downloadAttachment(
 	const client = resolveClient(options);
 	let built: BuiltAttachmentRequest;
 	try {
-		built = buildDownloadAttachmentRequest(issue, fileId, filename);
+		built = buildDownloadAttachmentRequest(
+			normalizedIssue,
+			normalizedFileId,
+			filename,
+		);
 	} catch (error) {
 		if (metadata === undefined) throw error;
 		built = buildDownloadAttachmentRequest(
-			issue,
-			fileId,
+			normalizedIssue,
+			normalizedFileId,
 			sanitizeFilename(filename),
 		);
 	}
+	const controls = requestControls(options);
+	const headers = new Headers(controls.headers);
+	headers.set("Accept", "*/*");
 	const response = await client.request(built.path, {
-		...requestControls(options),
+		...controls,
 		method: "GET",
 		version: "v3",
-		headers: { Accept: "*/*" },
+		headers,
 	});
 	if (!(response instanceof Response)) throw invalidResponse();
 	const directory = await makeAttachmentDirectory(options.dir);
@@ -238,7 +248,26 @@ async function upload(
 	const form = new FormData();
 	// Wrapping BunFile keeps Bun from replacing the requested multipart name
 	// with its absolute source path; the Blob remains lazy until fetch reads it.
-	const namedFile = new File([file], filename, { type: file.type });
+	let fileType: string;
+	try {
+		fileType = file.type;
+	} catch {
+		throw new CliError(
+			"Attachment file metadata is invalid.",
+			1,
+			"INVALID_ARGUMENT",
+		);
+	}
+	let namedFile: File;
+	try {
+		namedFile = new File([file], filename, { type: fileType });
+	} catch {
+		throw new CliError(
+			"Attachment file metadata is invalid.",
+			1,
+			"INVALID_ARGUMENT",
+		);
+	}
 	form.append("file", namedFile, filename);
 	const client = resolveClient(options);
 	const result = await client.request<Attachment | AttachmentUploadResponse>(
@@ -258,7 +287,16 @@ async function upload(
 }
 
 function inferBlobFilename(file: Blob): string {
-	const name = (file as Blob & { name?: unknown }).name;
+	let name: unknown;
+	try {
+		name = (file as Blob & { name?: unknown }).name;
+	} catch {
+		throw new CliError(
+			"Attachment file metadata is invalid.",
+			1,
+			"INVALID_ARGUMENT",
+		);
+	}
 	if (typeof name !== "string" || name.length === 0) return "attachment";
 	const slash = Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\"));
 	const candidate = slash >= 0 ? name.slice(slash + 1) : name;
@@ -281,24 +319,28 @@ function resolveClient(
 }
 
 function normalizeInjectedClient(value: unknown): AttachmentsRequestClient {
-	if (
-		value === null ||
-		(typeof value !== "object" && typeof value !== "function")
-	) {
+	try {
+		if (
+			value === null ||
+			(typeof value !== "object" && typeof value !== "function")
+		)
+			throw invalidClient();
+		const request = findDataProperty(value, "request");
+		if (typeof request !== "function") throw invalidClient();
+		const baseUrl = findDataProperty(value, "baseUrl");
+		if (baseUrl !== undefined && typeof baseUrl !== "string")
+			throw invalidClient();
+		return {
+			request: Function.prototype.bind.call(
+				request,
+				value,
+			) as AttachmentsRequestClient["request"],
+			...(baseUrl === undefined ? {} : { baseUrl }),
+		};
+	} catch (error) {
+		if (error instanceof CliError) throw error;
 		throw invalidClient();
 	}
-	const request = findDataProperty(value, "request");
-	if (typeof request !== "function") throw invalidClient();
-	const baseUrl = findDataProperty(value, "baseUrl");
-	if (baseUrl !== undefined && typeof baseUrl !== "string")
-		throw invalidClient();
-	return {
-		request: Function.prototype.bind.call(
-			request,
-			value,
-		) as AttachmentsRequestClient["request"],
-		...(baseUrl === undefined ? {} : { baseUrl }),
-	};
 }
 
 function findDataProperty(value: object, key: string): unknown {
@@ -374,6 +416,10 @@ function assertServiceOptions(
 	}
 	const headers = readDataProperty(value, "headers");
 	if (headers.present) assertSafeHeaders(headers.value);
+	const config = readDataProperty(value, "config");
+	if (config.present && config.value !== undefined) {
+		assertPlainDataRecord(config.value, `${label}.config`);
+	}
 }
 
 function assertSafeHeaders(value: unknown): void {

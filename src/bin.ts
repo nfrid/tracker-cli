@@ -11,6 +11,7 @@ import {
 	runCli,
 	validateOutputOptions,
 } from "./cli.ts";
+import { validateAttachmentCliArgs } from "./commands/attachments.ts";
 import type { CommandContext } from "./commands/types.ts";
 import { loadTrackerEnv } from "./env.ts";
 import { CliError } from "./errors.ts";
@@ -93,6 +94,7 @@ export const RESOURCE_MUTATION_TABLE = {
 /** Reject malformed or unconfirmed mutations before .env loading or handlers. */
 export function validateMutationPreflight(args: string[]): void {
 	if (isHelpOrVersion(args)) return;
+	validateAttachmentCliArgs(args);
 	const command = getCliCommand(args);
 	if (command === "comments") {
 		validateCommentsMutationPreflight(args);

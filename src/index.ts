@@ -22,6 +22,7 @@ export type {
 	DownloadAttachmentOptions,
 	ListAttachmentsOptions,
 	UploadAttachmentOptions,
+	UploadAttachmentPlanInput,
 	UploadTemporaryAttachmentOptions,
 	UploadTemporaryAttachmentResult,
 } from "./attachments/index.ts";

@@ -1,5 +1,6 @@
 import { stat } from "node:fs/promises";
 import { basename } from "node:path";
+import { type Command as CommanderCommand, Option } from "commander";
 import { downloadIssueAttachments } from "../attachments/download.ts";
 import { normalizeAttachmentFilename } from "../attachments/filenames.ts";
 import {
@@ -15,7 +16,7 @@ import {
 import { isDefaultRawOutput, writeCommandOutput } from "../cli/output.ts";
 import { resolveTrackerConfig, validateTrackerConfig } from "../config.ts";
 import { CliError } from "../errors.ts";
-import type { Command } from "./types.ts";
+import type { Command, CommandContext } from "./types.ts";
 
 const OPERATIONS = new Set([
 	"list",
@@ -24,6 +25,294 @@ const OPERATIONS = new Set([
 	"download",
 	"delete",
 ]);
+const ATTACHMENT_VALUE_OPTIONS = new Set([
+	"--format",
+	"--queue",
+	"--board-id",
+	"--status-map",
+	"--dir",
+	"--limit",
+	"--file",
+	"--filename",
+]);
+
+/** Validate attachment option cardinality before env loading or filesystem work. */
+export function validateAttachmentCliArgs(args: string[]): void {
+	const commandIndex = args.indexOf("attachments");
+	if (commandIndex < 0) return;
+	const positional: string[] = [];
+	for (let index = commandIndex; index < args.length; index += 1) {
+		const arg = args[index];
+		if (!arg) continue;
+		if (ATTACHMENT_VALUE_OPTIONS.has(arg)) {
+			if (args[index + 1] === undefined || args[index + 1]?.startsWith("--")) {
+				throw new CliError(`Missing value for ${arg}.`, 1, "INVALID_ARGUMENT");
+			}
+			index += 1;
+			continue;
+		}
+		if (
+			[...ATTACHMENT_VALUE_OPTIONS].some((name) => arg.startsWith(`${name}=`))
+		) {
+			if (!arg.includes("=") || arg.endsWith("="))
+				throw new CliError(
+					`Missing value for ${arg.split("=")[0]}.`,
+					1,
+					"INVALID_ARGUMENT",
+				);
+			continue;
+		}
+		if (!arg.startsWith("-")) positional.push(arg);
+	}
+	const operation = positional[1];
+	const allowed =
+		operation === "list"
+			? ["--limit"]
+			: operation === "upload" || operation === "upload-temp"
+				? ["--file", "--filename", "--dry-run"]
+				: operation === "download"
+					? ["--filename", "--dir"]
+					: operation === "delete"
+						? ["--confirm", "--dry-run"]
+						: ["--dir"];
+	for (const flag of allowed) {
+		const count = args.filter(
+			(arg) => arg === flag || arg.startsWith(`${flag}=`),
+		).length;
+		if (count > 1)
+			throw new CliError(
+				`${flag} may be supplied only once.`,
+				1,
+				"INVALID_ARGUMENT",
+			);
+	}
+	if (
+		(operation === "upload" ||
+			operation === "upload-temp" ||
+			operation === "download") &&
+		args.some((arg) => arg === "--filename" || arg.startsWith("--filename="))
+	) {
+		const index = args.findIndex(
+			(arg) => arg === "--filename" || arg.startsWith("--filename="),
+		);
+		const value = args[index]?.startsWith("--filename=")
+			? args[index]?.slice(11)
+			: args[index + 1];
+		if (value === undefined || value.startsWith("--"))
+			throw new CliError(
+				"Missing value for --filename.",
+				1,
+				"INVALID_ARGUMENT",
+			);
+		normalizeAttachmentFilename(value);
+	}
+}
+
+export function registerAttachmentsCommands(
+	program: CommanderCommand,
+	context: CommandContext,
+): void {
+	const group = program
+		.command("attachments [issue-key]")
+		.description(attachmentsCommand.description);
+	addAttachmentOutputOptions(group);
+	group
+		.option(
+			"--dir <path>",
+			"directory to write files into; defaults to a temp dir",
+		)
+		.option("--json", "write a versioned JSON envelope")
+		.action(
+			async (
+				issue: string | undefined,
+				options: { dir?: string; json?: boolean },
+				command: CommanderCommand,
+			) => {
+				if (issue === undefined) {
+					context.stdout.write(group.helpInformation());
+					return;
+				}
+				await attachmentsCommand.run(
+					[
+						issue,
+						...(options.dir === undefined ? [] : ["--dir", options.dir]),
+						...(attachmentJson(options, command) ? ["--json"] : []),
+					],
+					context,
+				);
+			},
+		);
+	const list = group
+		.command("list <issue>")
+		.description("List official issue attachments.");
+	addAttachmentOutputOptions(list);
+	list
+		.option("--limit <n>", "maximum number of attachments (1-1000)")
+		.option("--json", "write a versioned JSON envelope")
+		.action(
+			async (
+				issue: string,
+				options: { limit?: string; json?: boolean },
+				command: CommanderCommand,
+			) => {
+				await attachmentsCommand.run(
+					[
+						"list",
+						issue,
+						...(options.limit === undefined ? [] : ["--limit", options.limit]),
+						...(attachmentJson(options, command) ? ["--json"] : []),
+					],
+					context,
+				);
+			},
+		);
+	const upload = group
+		.command("upload <issue>")
+		.description("Upload one file to an issue.");
+	addAttachmentOutputOptions(upload);
+	upload
+		.requiredOption("--file <path>", "file to upload")
+		.option("--filename <name>", "multipart filename")
+		.option("--dry-run", "print the multipart plan without contacting Tracker")
+		.option("--json", "write a versioned JSON envelope")
+		.action(
+			async (
+				issue: string,
+				options: {
+					file: string;
+					filename?: string;
+					dryRun?: boolean;
+					json?: boolean;
+				},
+				command: CommanderCommand,
+			) => {
+				await attachmentsCommand.run(
+					[
+						"upload",
+						issue,
+						"--file",
+						options.file,
+						...(options.filename === undefined
+							? []
+							: ["--filename", options.filename]),
+						...(options.dryRun ? ["--dry-run"] : []),
+						...(attachmentJson(options, command) ? ["--json"] : []),
+					],
+					context,
+				);
+			},
+		);
+	const temporary = group
+		.command("upload-temp")
+		.description("Upload one file to the temporary attachment endpoint.");
+	addAttachmentOutputOptions(temporary);
+	temporary
+		.requiredOption("--file <path>", "file to upload")
+		.option("--filename <name>", "multipart filename")
+		.option("--dry-run", "print the multipart plan without contacting Tracker")
+		.option("--json", "write a versioned JSON envelope")
+		.action(
+			async (
+				options: {
+					file: string;
+					filename?: string;
+					dryRun?: boolean;
+					json?: boolean;
+				},
+				command: CommanderCommand,
+			) => {
+				await attachmentsCommand.run(
+					[
+						"upload-temp",
+						"--file",
+						options.file,
+						...(options.filename === undefined
+							? []
+							: ["--filename", options.filename]),
+						...(options.dryRun ? ["--dry-run"] : []),
+						...(attachmentJson(options, command) ? ["--json"] : []),
+					],
+					context,
+				);
+			},
+		);
+	const download = group
+		.command("download <issue> <file-id>")
+		.description("Download one official issue attachment.");
+	addAttachmentOutputOptions(download);
+	download
+		.option("--filename <name>", "direct API filename")
+		.option(
+			"--dir <path>",
+			"directory to write files into; defaults to a temp dir",
+		)
+		.option("--json", "write a versioned JSON envelope")
+		.action(
+			async (
+				issue: string,
+				fileId: string,
+				options: { filename?: string; dir?: string; json?: boolean },
+				command: CommanderCommand,
+			) => {
+				await attachmentsCommand.run(
+					[
+						"download",
+						issue,
+						fileId,
+						...(options.filename === undefined
+							? []
+							: ["--filename", options.filename]),
+						...(options.dir === undefined ? [] : ["--dir", options.dir]),
+						...(attachmentJson(options, command) ? ["--json"] : []),
+					],
+					context,
+				);
+			},
+		);
+	const remove = group
+		.command("delete <issue> <file-id>")
+		.description("Delete one official issue attachment.");
+	addAttachmentOutputOptions(remove);
+	remove
+		.option("--confirm", "confirm permanent deletion")
+		.option("--dry-run", "print the delete plan without contacting Tracker")
+		.option("--json", "write a versioned JSON envelope")
+		.action(
+			async (
+				issue: string,
+				fileId: string,
+				options: { confirm?: boolean; dryRun?: boolean; json?: boolean },
+				command: CommanderCommand,
+			) => {
+				await attachmentsCommand.run(
+					[
+						"delete",
+						issue,
+						fileId,
+						...(options.confirm ? ["--confirm"] : []),
+						...(options.dryRun ? ["--dry-run"] : []),
+						...(attachmentJson(options, command) ? ["--json"] : []),
+					],
+					context,
+				);
+			},
+		);
+}
+
+function addAttachmentOutputOptions(command: CommanderCommand): void {
+	command.addOption(new Option("--format <format>", "output format"));
+	command.addOption(new Option("--color", "force colored output"));
+	command.addOption(new Option("--no-color", "disable colored output"));
+}
+function attachmentJson(
+	options: { json?: boolean },
+	command: CommanderCommand,
+): boolean {
+	return (
+		options.json === true ||
+		(command.optsWithGlobals() as { json?: boolean }).json === true
+	);
+}
 
 export const attachmentsCommand: Command = {
 	name: "attachments",
@@ -52,12 +341,18 @@ export const attachmentsCommand: Command = {
 				const plan =
 					parsed.kind === "upload"
 						? buildUploadAttachmentPlan(parsed.issue, {
-								filename,
+								...(parsed.filename === undefined
+									? {}
+									: { filename: parsed.filename }),
+								multipartName: filename,
 								size: file.size,
 								type: file.type || undefined,
 							})
 						: buildUploadTemporaryAttachmentPlan({
-								filename,
+								...(parsed.filename === undefined
+									? {}
+									: { filename: parsed.filename }),
+								multipartName: filename,
 								size: file.size,
 								type: file.type || undefined,
 							});
@@ -316,7 +611,7 @@ async function validateUploadFile(
 		const info = await stat(path);
 		if (!info.isFile()) throw new Error();
 		if (!Number.isSafeInteger(info.size)) throw new Error();
-		return { size: info.size, type: "" };
+		return { size: info.size, type: Bun.file(path).type };
 	} catch {
 		throw new CliError(
 			"Attachment --file must resolve to a regular file.",
