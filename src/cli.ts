@@ -13,6 +13,11 @@ import {
 	validateAttachmentCliArgs,
 } from "./commands/attachments.ts";
 import {
+	checklistCommand,
+	registerChecklistCommands,
+	validateChecklistCliArgs,
+} from "./commands/checklist.ts";
+import {
 	commentsCommand,
 	registerCommentsCommands,
 } from "./commands/comments.ts";
@@ -319,6 +324,16 @@ Environment:
 	registerResourceCommand(
 		program,
 		{
+			name: checklistCommand.name,
+			description: checklistCommand.description,
+			register: (group) => registerChecklistCommands(group, context),
+		},
+		{ includeConfig: false },
+	);
+
+	registerResourceCommand(
+		program,
+		{
 			name: commentsCommand.name,
 			description: commentsCommand.description,
 			register: (group) => registerCommentsCommands(group, context),
@@ -544,7 +559,10 @@ export async function runCli(
 ): Promise<void> {
 	try {
 		validateOutputOptions(args);
-		if (!isHelpOrVersion(args)) validateAttachmentCliArgs(args);
+		if (!isHelpOrVersion(args)) {
+			validateAttachmentCliArgs(args);
+			validateChecklistCliArgs(args);
+		}
 		const output = resolveOutputPreferences(args, context);
 		const resolvedContext: CommandContext = { ...context, output };
 		if (
@@ -553,7 +571,7 @@ export async function runCli(
 			(isBareConfigInvocation(args) || !hasCommand(args))
 		) {
 			throw new CliError(
-				"A command is required (issue, attachments, comments, worklogs, links, create, update, transitions, status, search, or config operation)",
+				"A command is required (issue, attachments, checklist, comments, worklogs, links, create, update, transitions, status, search, or config operation)",
 				1,
 				"INVALID_ARGUMENT",
 			);
@@ -695,6 +713,7 @@ const CLI_COMMANDS = new Set([
 	"status",
 	"config",
 	"comments",
+	"checklist",
 	"worklogs",
 	"links",
 ]);
@@ -738,6 +757,8 @@ const CLI_OPTIONS_WITH_VALUES = new Set([
 	"--comment-file",
 	"--relationship",
 	"--linked-issue",
+	"--deadline",
+	"--deadline-type",
 ]);
 
 function hasCommand(args: string[]): boolean {

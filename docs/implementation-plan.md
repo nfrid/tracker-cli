@@ -254,12 +254,25 @@ and do not invent an edit operation absent from the official API.
 
 ### Phase 14: Checklists
 
-Status: planned.
+Status: complete.
 
-Add checklist list, add, edit, item delete, and confirmed clear. Editing first
-reads the current list and builds the API-required full-array PATCH while
-preserving unknown fields. A no-network dry-run reports a composite plan rather
-than claiming an exact request without a supplied snapshot.
+Add checklist list, add, edit, item delete, and confirmed clear against the
+official v3 `checklistItems` endpoints. Items require `id`, `text`, and
+`checked`; unknown JSON fields are preserved recursively. List reads use the
+exact collection path without an invented pagination query, then apply the
+local limit and cap the single response at 1,000 items. Add, delete, and clear
+are single non-retried mutations.
+
+Checklist edit is deliberately a GET followed by one PATCH. The PATCH body is
+**the complete checklist item array**, even though the target item ID is also
+present in the URL; callers and the CLI must not send only the changed item.
+The exact builder accepts a validated caller snapshot and preserves item order,
+unknown fields, and the caller's input. Programmatic edit reads a bounded
+snapshot first and aborts on malformed, duplicate, missing, or over-cap data.
+A dry-run without a snapshot emits a GET plus a derived full-array transform
+plan, not a fabricated exact PATCH body. The GET/PATCH sequence has the
+unavoidable concurrent-edit race of read-then-replace APIs; callers should
+retry or reconcile when their workflow requires stronger coordination.
 
 ### Phase 15: Sprints
 

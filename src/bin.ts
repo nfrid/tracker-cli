@@ -12,6 +12,7 @@ import {
 	validateOutputOptions,
 } from "./cli.ts";
 import { validateAttachmentCliArgs } from "./commands/attachments.ts";
+import { validateChecklistCliArgs } from "./commands/checklist.ts";
 import { validateLinksCliArgs } from "./commands/links.ts";
 import type { CommandContext } from "./commands/types.ts";
 import { loadTrackerEnv } from "./env.ts";
@@ -61,7 +62,8 @@ export async function main(
 			!isUpdateDryRun(args) &&
 			!isMutationDryRun(args) &&
 			!isWorklogsGroupInvocation(args) &&
-			!isLinksGroupInvocation(args)
+			!isLinksGroupInvocation(args) &&
+			!isChecklistGroupInvocation(args)
 		) {
 			await loadEnv();
 		}
@@ -100,6 +102,12 @@ export function isWorklogsGroupInvocation(args: string[]): boolean {
 	return getPositionalAfterOptions(args).length === 1;
 }
 
+/** Bare checklist is a help invocation and must not resolve configuration. */
+export function isChecklistGroupInvocation(args: string[]): boolean {
+	if (getCliCommand(args) !== "checklist") return false;
+	return getPositionalAfterOptions(args).length === 1;
+}
+
 /** Bare links is a help invocation and must not resolve configuration. */
 export function isLinksGroupInvocation(args: string[]): boolean {
 	if (getCliCommand(args) !== "links") return false;
@@ -111,12 +119,14 @@ export const RESOURCE_MUTATION_TABLE = {
 	comments: new Set(["add", "edit", "delete"]),
 	attachments: new Set(["upload", "upload-temp", "delete"]),
 	worklogs: new Set(["add", "edit", "delete"]),
+	checklist: new Set(["add", "edit", "delete", "clear"]),
 } as const;
 
 /** Reject malformed or unconfirmed mutations before .env loading or handlers. */
 export function validateMutationPreflight(args: string[]): void {
 	if (isHelpOrVersion(args)) return;
 	validateAttachmentCliArgs(args);
+	validateChecklistCliArgs(args);
 	validateLinksCliArgs(args);
 	const command = getCliCommand(args);
 	if (command === "worklogs") {
@@ -459,6 +469,7 @@ export function isMutationDryRun(args: string[]): boolean {
 	if (isCommentsMutationDryRun(args)) return true;
 	if (isWorklogsMutationDryRun(args)) return true;
 	if (isLinksMutationDryRun(args)) return true;
+	if (isChecklistMutationDryRun(args)) return true;
 	if (getCliCommand(args) !== "attachments") return false;
 	const positional = getPositionalAfterOptions(args);
 	if (!RESOURCE_MUTATION_TABLE.attachments.has(positional[1] as never))
@@ -468,6 +479,16 @@ export function isMutationDryRun(args: string[]): boolean {
 
 export function isAttachmentsMutationDryRun(args: string[]): boolean {
 	return getCliCommand(args) === "attachments" && isMutationDryRun(args);
+}
+
+/** Recognize only a genuine checklist mutation dry-run flag. */
+export function isChecklistMutationDryRun(args: string[]): boolean {
+	if (getCliCommand(args) !== "checklist") return false;
+	const positional = getPositionalAfterOptions(args);
+	const operation = positional[1];
+	if (!["add", "edit", "delete", "clear"].includes(operation ?? ""))
+		return false;
+	return hasStandaloneFlag(args, "--dry-run");
 }
 
 /** Recognize only a genuine links mutation dry-run flag. */
@@ -627,6 +648,8 @@ const PRE_FLIGHT_VALUE_OPTIONS = new Set([
 	"--comment-file",
 	"--relationship",
 	"--linked-issue",
+	"--deadline",
+	"--deadline-type",
 ]);
 
 function getPositionalAfterOptions(args: string[]): string[] {

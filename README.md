@@ -66,6 +66,12 @@ tracker-cli links list BTB-123 --limit 20
 tracker-cli links add BTB-123 --relationship relates --linked-issue BTB-456
 tracker-cli links delete BTB-123 42 --confirm
 tracker-cli links add BTB-123 --relationship depends\ on --linked-issue BTB-456 --dry-run --json
+tracker-cli checklist list BTB-123 --limit 20
+tracker-cli checklist add BTB-123 --text "Verify alert routing" --unchecked
+tracker-cli checklist add BTB-123 --text-file ./check.txt --deadline 2026-01-01T09:00:00+0300 --deadline-type date
+tracker-cli checklist edit BTB-123 item-42 --checked --dry-run --json
+tracker-cli checklist delete BTB-123 item-42 --confirm
+tracker-cli checklist clear BTB-123 --confirm
 tracker-cli transitions BTB-123 --json
 tracker-cli status BTB-123 review --resolution fixed
 tracker-cli --format table search --queue BTB --limit 20
@@ -150,6 +156,12 @@ import {
   addIssueLink,
   deleteIssueLink,
   buildListIssueLinksRequest,
+  listChecklistItems,
+  addChecklistItem,
+  editChecklistItem,
+  deleteChecklistItem,
+  clearChecklist,
+  buildEditChecklistPlan,
   buildAddIssueLinkRequest,
   buildDeleteIssueLinkRequest,
 } from "tracker-cli";
@@ -207,6 +219,14 @@ const linkRequest = buildAddIssueLinkRequest("BTB-123", {
   relationship: "depends on",
   issue: "BTB-456",
 });
+const checklist = await listChecklistItems("BTB-123", { limit: 100 });
+await addChecklistItem("BTB-123", { text: "Verify alert routing", checked: false });
+await editChecklistItem("BTB-123", "item-42", { checked: true });
+await deleteChecklistItem("BTB-123", "item-42");
+await clearChecklist("BTB-123");
+const editPlan = buildEditChecklistPlan("BTB-123", "item-42", {
+  text: "Updated text",
+});
 ```
 
 Issue-link relationships are the official v3 values (`relates`, `is dependent
@@ -227,6 +247,16 @@ by this client.
 unresolved issues; use `query` for raw TQL and `closed: true` for resolved
 issues. `formatIssue` applies the CLI's human-oriented shaping. `downloadIssueAttachments` mirrors `attachments`. The
 CLI bin remains available for direct and agent workflows.
+
+Checklist list requests use the exact collection path without invented pagination
+query parameters; the client validates one response, applies the requested local
+limit, and caps reads at 1,000. Checklist item deadlines require an exact calendar
+datetime with a timezone and one of `date` or `quarter`; the spelling is preserved.
+Checklist edits use a
+read-then-replace PATCH whose body must contain every checklist item, preserving
+unknown fields and order. This necessarily has a concurrent-edit race between
+the GET and PATCH. `checklist edit --dry-run` therefore prints the GET and an
+honest full-array transform plan rather than pretending to know the PATCH body.
 
 The output helpers and stable JSON error codes are also exported for callers
 that need to consume the same contract in-process. The transport foundation
