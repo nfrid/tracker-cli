@@ -309,10 +309,7 @@ function validateOptionalWorklogValue(
 		const arg = args[index];
 		if (arg === option) {
 			const value = args[index + 1];
-			if (
-				value === undefined ||
-				(value.startsWith("--") && value !== "--dry-run")
-			) {
+			if (value === undefined || value.startsWith("--")) {
 				throw new CliError(
 					`Missing value for ${option}.`,
 					1,

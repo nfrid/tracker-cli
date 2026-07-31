@@ -74,6 +74,18 @@ describe("worklogs CLI", () => {
 				"--duration",
 				"PT1H",
 				"--comment",
+				"--dry-run",
+			],
+			[
+				"--json",
+				"worklogs",
+				"add",
+				"I",
+				"--start",
+				"2024-01-01T00:00:00Z",
+				"--duration",
+				"PT1H",
+				"--comment",
 			],
 			[
 				"--json",
@@ -217,10 +229,11 @@ describe("worklogs CLI", () => {
 
 	test("maps mutation API failures to one redacted JSON envelope", async () => {
 		const originalFetch = globalThis.fetch;
-		globalThis.fetch = (async () =>
-			new Response("token=token secret-body", {
-				status: 500,
-			})) as unknown as typeof fetch;
+		let fetches = 0;
+		globalThis.fetch = (async () => {
+			fetches += 1;
+			return new Response("token=token secret-body", { status: 500 });
+		}) as unknown as typeof fetch;
 		try {
 			const result = streams();
 			await expect(
@@ -253,6 +266,8 @@ describe("worklogs CLI", () => {
 				ok: false,
 				error: { code: "API_ERROR" },
 			});
+			expect(fetches).toBe(1);
+			expect(result.stdout()).not.toContain("token=token");
 			expect(result.stdout()).not.toContain("secret-body");
 			expect(result.stderr()).toBe("");
 		} finally {
