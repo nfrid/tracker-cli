@@ -6,6 +6,7 @@ import {
 	deleteComment,
 	editComment,
 	listComments,
+	TrackerCommentsClient,
 } from "./client.ts";
 
 type Call = { path: string; options: Record<string, unknown> };
@@ -180,6 +181,93 @@ describe("comments service", () => {
 			/data property/,
 		);
 		expect(getterCalls).toBe(0);
+	});
+
+	test("strictly validates service controls, headers, and injected clients", async () => {
+		let requestCalls = 0;
+		const client = {
+			request: async () => {
+				requestCalls += 1;
+				throw new Error("must not call");
+			},
+		};
+		const secret = "header-secret";
+		const nested = { request: { method: "GET", secret } };
+		const nestedError = await listComments("I", {
+			...nested,
+			client,
+		} as never).catch((error) => String(error));
+		expect(nestedError).toContain("method");
+		expect(nestedError).not.toContain(secret);
+		expect(requestCalls).toBe(0);
+
+		const symbol = Symbol("hidden-secret");
+		const hidden = { client } as Record<PropertyKey, unknown>;
+		Object.defineProperty(hidden, "unknown", {
+			value: secret,
+			enumerable: false,
+		});
+		hidden[symbol] = secret;
+		await expect(listComments("I", hidden as never)).rejects.toThrow(/unknown/);
+		expect(requestCalls).toBe(0);
+
+		await expect(
+			listComments("I", {
+				client,
+				headers: { "x-test": `bad\n${secret}` },
+			} as never),
+		).rejects.toThrow(/valid Tracker headers/);
+		const headerError = await listComments("I", {
+			client,
+			headers: { "x-test": `bad\n${secret}` },
+		} as never).catch((error) => String(error));
+		expect(headerError).toContain("valid Tracker headers");
+		expect(headerError).not.toContain(secret);
+
+		let getterCalls = 0;
+		const getterClient = { request() {} } as Record<string, unknown>;
+		Object.defineProperty(getterClient, "request", {
+			get() {
+				getterCalls += 1;
+				throw new Error("request getter secret");
+			},
+		});
+		const ownGetterError = await addComment(
+			"I",
+			{ text: "x" },
+			{ client: getterClient as never },
+		).catch((error) => error);
+		expect(ownGetterError).toMatchObject({ code: "INVALID_ARGUMENT" });
+		expect(String(ownGetterError)).not.toContain("request getter secret");
+		expect(getterCalls).toBe(0);
+		const prototype = {};
+		Object.defineProperty(prototype, "baseUrl", {
+			get() {
+				getterCalls += 1;
+				throw new Error("baseUrl getter secret");
+			},
+		});
+		const inheritedGetterClient = Object.create(prototype) as Record<
+			string,
+			unknown
+		>;
+		inheritedGetterClient.request = () => undefined;
+		const inheritedGetterError = await addComment(
+			"I",
+			{ text: "x" },
+			{ client: inheritedGetterClient as never },
+		).catch((error) => error);
+		expect(inheritedGetterError).toMatchObject({ code: "INVALID_ARGUMENT" });
+		expect(String(inheritedGetterError)).not.toContain("baseUrl getter secret");
+		expect(getterCalls).toBe(0);
+
+		const malformed = { request: () => undefined, baseUrl: 7 };
+		await expect(
+			addComment("I", { text: "x" }, { client: malformed as never }),
+		).rejects.toThrow(/optional string baseUrl/);
+
+		const normal = new TrackerCommentsClient(config);
+		expect(normal.baseUrl).toBe(config.baseUrl);
 	});
 
 	test("follows a relative Link from the actual response URL and stops at limit", async () => {

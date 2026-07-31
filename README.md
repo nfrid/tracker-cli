@@ -49,7 +49,7 @@ tracker-cli update BTB-123 --summary "Updated alert" --tag triage
 tracker-cli update BTB-123 --unset assignee --clear-tags --dry-run
 tracker-cli comments list BTB-123 --limit 20 --expand html
 tracker-cli comments add BTB-123 --text "Progress update" --notify-followers
-tracker-cli comments add BTB-123 --text "No follower notification" --no-notify-followers
+tracker-cli comments add BTB-123 --text "Do not follow this issue" --no-notify-followers
 tracker-cli comments edit BTB-123 42 --text-file ./comment.txt --dry-run --json
 tracker-cli comments delete BTB-123 42 --confirm
 tracker-cli transitions BTB-123 --json

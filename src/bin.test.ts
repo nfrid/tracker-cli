@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { type CliRunner, isCommentsMutationDryRun, main } from "./bin.ts";
+import { runCli } from "./cli.ts";
 import type { CommandContext } from "./commands/types.ts";
 
 type CliProcessResult = {
@@ -12,19 +13,38 @@ const binPath = new URL("./bin.ts", import.meta.url).pathname;
 
 describe("bin JSON and human error routing", () => {
 	test("preflights live comments delete confirmation before env loading", async () => {
-		let loadCalls = 0;
-		const result = await runMain(
+		for (const args of [
+			["--json", "comments", "delete"],
+			["--json", "comments", "delete", "I"],
 			["--json", "comments", "delete", "I", "C"],
-			async () => {
+		]) {
+			let loadCalls = 0;
+			const result = await runMain(args, async () => {
 				loadCalls += 1;
+			});
+			expect(result.exitCode).not.toBe(0);
+			expect(loadCalls).toBe(0);
+			expect(JSON.parse(result.stdout)).toMatchObject({
+				ok: false,
+				error: { code: "INVALID_ARGUMENT" },
+			});
+			expect(result.stdout.match(/"schemaVersion"/g)).toHaveLength(1);
+		}
+
+		let helpLoadCalls = 0;
+		const help = await runMain(
+			["--json", "comments", "delete", "--help"],
+			async () => {
+				helpLoadCalls += 1;
+				throw new Error("help loader must not run");
 			},
+			async (args, streams) => runCli(args, streams),
 		);
-		expect(result.exitCode).not.toBe(0);
-		expect(loadCalls).toBe(0);
-		expect(JSON.parse(result.stdout)).toMatchObject({
-			ok: false,
-			error: { code: "INVALID_ARGUMENT" },
-		});
+		expect(help.exitCode).toBe(0);
+		expect(helpLoadCalls).toBe(0);
+		expect(help.stdout).toContain(
+			"comments delete [options] <issue> <comment-id>",
+		);
 	});
 
 	test("recognizes only genuine comments mutation dry-runs", async () => {
@@ -40,6 +60,9 @@ describe("bin JSON and human error routing", () => {
 		).toBe(true);
 		expect(
 			isCommentsMutationDryRun(["comments", "add", "I", "--text", "--dry-run"]),
+		).toBe(false);
+		expect(
+			isCommentsMutationDryRun(["comments", "add", "I", "--text", "delete"]),
 		).toBe(false);
 		let loadCalls = 0;
 		const runner: CliRunner = async () => {};

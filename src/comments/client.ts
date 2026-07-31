@@ -6,6 +6,7 @@ import {
 	paginateLinks,
 } from "../tracker/pagination.ts";
 import {
+	isValidTrackerHeaders,
 	type TrackerRequestOptions,
 	request as trackerRequest,
 } from "../tracker/request.ts";
@@ -18,6 +19,7 @@ import {
 	normalizeCommentLimit,
 	normalizeCommentPageSize,
 	readDataProperty,
+	rejectUnknownKeys,
 } from "./requests.ts";
 import {
 	type Comment,
@@ -45,10 +47,10 @@ const DEFAULT_COMMENTS_BASE_URL = "https://api.tracker.yandex.net/v3";
 
 /** Adapter that keeps comments out of the legacy TrackerClient surface. */
 export class TrackerCommentsClient implements CommentsRequestClient {
-	constructor(private readonly config: TrackerConfig) {}
+	readonly baseUrl: string;
 
-	get baseUrl(): string {
-		return this.config.baseUrl;
+	constructor(private readonly config: TrackerConfig) {
+		this.baseUrl = config.baseUrl;
 	}
 
 	request<T>(
@@ -72,7 +74,15 @@ export async function listComments(
 	issue: string,
 	options: ListCommentsOptions = {},
 ): Promise<Comment[]> {
-	assertServiceOptions(options, "List comments options");
+	assertServiceOptions(options, "List comments options", [
+		...SHARED_SERVICE_OPTION_KEYS,
+		"limit",
+		"perPage",
+		"pageSize",
+		"safetyCap",
+		"expand",
+		"id",
+	]);
 	const limit = normalizeCommentLimit(
 		options.limit === undefined ? DEFAULT_COMMENTS_LIMIT : options.limit,
 	);
@@ -123,7 +133,11 @@ export async function addComment(
 	input: AddCommentInput,
 	options: AddCommentOptions = {},
 ): Promise<Comment> {
-	assertServiceOptions(options, "Add comment options");
+	assertServiceOptions(
+		options,
+		"Add comment options",
+		SHARED_SERVICE_OPTION_KEYS,
+	);
 	const built = buildAddCommentRequest(issue, input);
 	const client = resolveClient(options);
 	const result = await client.request<Comment>(built.path, {
@@ -145,7 +159,11 @@ export async function editComment(
 	input: EditCommentInput,
 	options: EditCommentOptions = {},
 ): Promise<Comment> {
-	assertServiceOptions(options, "Edit comment options");
+	assertServiceOptions(
+		options,
+		"Edit comment options",
+		SHARED_SERVICE_OPTION_KEYS,
+	);
 	const built = buildEditCommentRequest(issue, commentId, input);
 	const client = resolveClient(options);
 	const result = await client.request<Comment>(built.path, {
@@ -165,7 +183,11 @@ export async function deleteComment(
 	commentId: string,
 	options: DeleteCommentOptions = {},
 ): Promise<null> {
-	assertServiceOptions(options, "Delete comment options");
+	assertServiceOptions(
+		options,
+		"Delete comment options",
+		SHARED_SERVICE_OPTION_KEYS,
+	);
 	const built = buildDeleteCommentRequest(issue, commentId);
 	const client = resolveClient(options);
 	await client.request(built.path, {
@@ -217,15 +239,79 @@ async function loadCommentPage(
 }
 
 function resolveClient(options: CommentsServiceOptions): CommentsRequestClient {
-	if (options.client !== undefined) return options.client;
+	const injected = readDataProperty(options, "client");
+	if (injected.present && injected.value !== undefined) {
+		return normalizeInjectedClient(injected.value);
+	}
 	const config = options.config ?? getTrackerConfig();
 	return createCommentsClient(config);
+}
+
+function normalizeInjectedClient(value: unknown): CommentsRequestClient {
+	if (
+		value === null ||
+		(typeof value !== "object" && typeof value !== "function")
+	) {
+		throw invalidClient();
+	}
+	try {
+		const request = readClientProperty(value, "request");
+		if (!request.present || typeof request.value !== "function") {
+			throw invalidClient();
+		}
+		const baseUrl = readClientProperty(value, "baseUrl");
+		if (
+			baseUrl.present &&
+			baseUrl.value !== undefined &&
+			typeof baseUrl.value !== "string"
+		) {
+			throw invalidClient();
+		}
+		const boundRequest = Function.prototype.bind.call(
+			request.value,
+			value,
+		) as CommentsRequestClient["request"];
+		return {
+			request: boundRequest,
+			...(baseUrl.value === undefined
+				? {}
+				: { baseUrl: baseUrl.value as string }),
+		};
+	} catch (error) {
+		if (error instanceof CliError) throw error;
+		throw invalidClient();
+	}
+}
+
+function readClientProperty(
+	value: object,
+	key: "request" | "baseUrl",
+): { present: boolean; value?: unknown } {
+	let current: object | null = value;
+	while (current !== null) {
+		const descriptor = Object.getOwnPropertyDescriptor(current, key);
+		if (descriptor !== undefined) {
+			if (descriptor.get !== undefined || descriptor.set !== undefined) {
+				throw invalidClient();
+			}
+			return { present: true, value: descriptor.value };
+		}
+		current = Object.getPrototypeOf(current) as object | null;
+	}
+	return { present: false };
+}
+
+function invalidClient(): CliError {
+	return new CliError(
+		"Injected comments client must expose a callable request method and an optional string baseUrl.",
+		1,
+		"INVALID_ARGUMENT",
+	);
 }
 
 function requestControls(
 	options: CommentsServiceOptions,
 ): CommentRequestControls {
-	assertServiceOptions(options, "Comment service options");
 	const request = readDataProperty(options, "request");
 	const controls = readDataProperty(options, "controls");
 	return {
@@ -287,15 +373,43 @@ function requireComment(value: unknown): Comment {
 	return commentSchema.parse(value);
 }
 
+const SHARED_SERVICE_OPTION_KEYS = [
+	"headers",
+	"timeoutMs",
+	"signal",
+	"maxRetries",
+	"maxRetryDelayMs",
+	"config",
+	"client",
+	"request",
+	"controls",
+	"baseUrl",
+] as const;
+
+const REQUEST_CONTROL_KEYS = [
+	"headers",
+	"timeoutMs",
+	"signal",
+	"maxRetries",
+	"maxRetryDelayMs",
+] as const;
+
 function assertServiceOptions(
 	value: unknown,
 	label: string,
+	allowedKeys: readonly string[],
 ): asserts value is Record<string, unknown> {
 	assertPlainDataRecord(value, label);
+	rejectUnknownKeys(value, allowedKeys, label);
 	for (const nestedName of ["request", "controls"] as const) {
 		const nested = readDataProperty(value, nestedName);
 		if (nested.present && nested.value !== undefined) {
 			assertPlainDataRecord(nested.value, `${label}.${nestedName}`);
+			rejectUnknownKeys(
+				nested.value,
+				REQUEST_CONTROL_KEYS,
+				`${label}.${nestedName}`,
+			);
 			const headers = readDataProperty(nested.value, "headers");
 			if (headers.present) {
 				assertSafeHeaders(headers.value, `${label}.${nestedName}.headers`);
@@ -311,7 +425,11 @@ function assertServiceOptions(
 }
 
 function assertSafeHeaders(value: unknown, label: string): void {
-	if (value === undefined || value instanceof Headers) return;
+	if (value === undefined) return;
+	if (value instanceof Headers) {
+		if (!isValidTrackerHeaders(value)) throw invalidHeaders(label);
+		return;
+	}
 	if (Array.isArray(value)) {
 		if (Object.getPrototypeOf(value) !== Array.prototype) {
 			throw new CliError(
@@ -378,19 +496,44 @@ function assertSafeHeaders(value: unknown, label: string): void {
 				}
 			}
 		}
+		if (!isValidTrackerHeaders(value)) throw invalidHeaders(label);
 		return;
 	}
-	assertPlainDataRecord(value, label);
-	for (const key of Object.keys(value)) {
-		const item = readDataProperty(value, key);
-		if (typeof item.value !== "string") {
-			throw new CliError(
-				`${label} values must be strings.`,
-				1,
-				"INVALID_ARGUMENT",
-			);
+	assertSafeHeaderRecord(value, label);
+	if (!isValidTrackerHeaders(value)) throw invalidHeaders(label);
+}
+
+function assertSafeHeaderRecord(
+	value: unknown,
+	label: string,
+): asserts value is Record<string, string> {
+	if (
+		value === null ||
+		typeof value !== "object" ||
+		Array.isArray(value) ||
+		(Object.getPrototypeOf(value) !== Object.prototype &&
+			Object.getPrototypeOf(value) !== null)
+	) {
+		throw invalidHeaders(label);
+	}
+	for (const key of Reflect.ownKeys(value)) {
+		const descriptor = Object.getOwnPropertyDescriptor(value, key);
+		if (descriptor?.get !== undefined || descriptor?.set !== undefined) {
+			throw invalidHeaders(label);
 		}
 	}
+	for (const key of Object.keys(value)) {
+		const item = readDataProperty(value as Record<string, unknown>, key);
+		if (typeof item.value !== "string") throw invalidHeaders(label);
+	}
+}
+
+function invalidHeaders(label: string): CliError {
+	return new CliError(
+		`${label} must contain valid Tracker headers.`,
+		1,
+		"INVALID_ARGUMENT",
+	);
 }
 
 function assertSafeArrayDescriptors(value: unknown[], label: string): void {

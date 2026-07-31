@@ -269,14 +269,14 @@ export function assertPlainDataRecord(
 	}
 }
 
-function rejectUnknownKeys(
+export function rejectUnknownKeys(
 	value: Record<string, unknown>,
 	allowed: readonly string[],
 	label: string,
 ): void {
 	const accepted = new Set(allowed);
-	for (const key of Object.keys(value)) {
-		if (!accepted.has(key)) {
+	for (const key of Reflect.ownKeys(value)) {
+		if (typeof key !== "string" || !accepted.has(key)) {
 			throw invalidArgument(`Unknown ${label} key: ${safeKeyName(key)}.`);
 		}
 	}
