@@ -42,6 +42,58 @@ describe("config command", () => {
 		}
 	});
 
+	test("keeps short credentials from corrupting sanitized config output", () => {
+		const output = createOutput();
+		configCommand.run(["show", "--json"], {
+			...output.context,
+			config: {
+				cwd: "/tmp",
+				env: {
+					YANDEX_TRACKER_TOKEN: "x",
+					YANDEX_TRACKER_ORG_ID: "o",
+				},
+			},
+		});
+		const data = JSON.parse(output.stdout()).data;
+		expect(data.config.authType).toBe("oauth");
+		expect(data.sources.baseUrl).toBe("default");
+		expect(data.credentials).toEqual({
+			token: "configured",
+			orgId: "configured",
+			cloudOrgId: "missing",
+		});
+	});
+
+	test("preserves prototype-ish status map keys in JSON output", () => {
+		const root = mkdtempSync(
+			join(process.env.TMPDIR ?? "/tmp", "tracker-cli-command-"),
+		);
+		const originalPolluted = (Object.prototype as { polluted?: unknown })
+			.polluted;
+		try {
+			writeFileSync(
+				join(root, ".tracker.json"),
+				'{"statusMap":{"__proto__":"blocked","constructor":"built","prototype":"shape"}}',
+			);
+			const output = createOutput();
+			configCommand.run(["show", "--json"], {
+				...output.context,
+				config: { cwd: root, env: {} },
+			});
+			const map = JSON.parse(output.stdout()).data.config.statusMap;
+			expect(map).toEqual(
+				JSON.parse(
+					'{"__proto__":"blocked","constructor":"built","prototype":"shape"}',
+				),
+			);
+			expect((Object.prototype as { polluted?: unknown }).polluted).toBe(
+				originalPolluted,
+			);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
 	test("check reports valid true and rejects missing authentication", () => {
 		const valid = createOutput();
 		configCommand.run(["check", "--json"], {

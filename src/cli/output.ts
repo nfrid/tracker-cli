@@ -14,25 +14,70 @@ export type JsonErrorEnvelope = {
 	error: { code: JsonErrorCode; message: string };
 };
 
-export function redactSecrets(value: unknown): unknown {
+// Short values such as "o" and "x" occur in ordinary URLs and metadata.
+// Exact values are always redacted, but substring replacement starts at four
+// characters to keep stable output fields intact.
+const SUBSTRING_REDACTION_MIN_LENGTH = 4;
+const LABEL_PATTERN =
+	/((?:token|authorization|credential|secret)(?:\s|[-_])*(?:value)?\s*[:=]\s*)[^\s,}]+/gi;
+
+type SecretVariant = {
+	value: string;
+	redactSubstrings: boolean;
+};
+
+function configuredSecretVariants(): SecretVariant[] {
 	const configured = [
 		Bun.env.YANDEX_TRACKER_TOKEN,
 		Bun.env.YANDEX_TRACKER_CLOUD_ORG_ID,
 		Bun.env.YANDEX_TRACKER_ORG_ID,
 	].filter((secret): secret is string => Boolean(secret));
-	const secrets = configured
-		.flatMap((secret) => [secret, secret.trim()])
-		.filter(Boolean);
-	const all = [...new Set([...secrets, ...secrets.map(encodeURIComponent)])];
+	const variants = new Map<string, SecretVariant>();
+
+	for (const secret of configured) {
+		addSecretVariant(variants, secret);
+		addSecretVariant(variants, secret.trim());
+		try {
+			addSecretVariant(variants, encodeURIComponent(secret));
+			addSecretVariant(variants, encodeURIComponent(secret.trim()));
+		} catch {
+			// A malformed surrogate cannot be encoded, but the raw value remains safe.
+		}
+	}
+
+	return [...variants.values()];
+}
+
+function addSecretVariant(
+	variants: Map<string, SecretVariant>,
+	value: string,
+): void {
+	if (!value) return;
+	variants.set(value, {
+		value,
+		redactSubstrings: value.length >= SUBSTRING_REDACTION_MIN_LENGTH,
+	});
+}
+
+function redactString(
+	input: string,
+	variants = configuredSecretVariants(),
+): string {
+	let result = input;
+	for (const secret of variants) {
+		if (result === secret.value) return "[REDACTED]";
+		if (secret.redactSubstrings) {
+			result = result.replaceAll(secret.value, "[REDACTED]");
+		}
+	}
+	return result.replace(LABEL_PATTERN, "$1[REDACTED]");
+}
+
+export function redactSecrets(value: unknown): unknown {
+	const variants = configuredSecretVariants();
 	const active = new WeakSet<object>();
 	function visit(input: unknown): unknown {
-		if (typeof input === "string")
-			return all
-				.reduce((text, secret) => text.replaceAll(secret, "[REDACTED]"), input)
-				.replace(
-					/((?:token|authorization|credential|secret)(?:\s|[-_])*(?:value)?\s*[:=]\s*)[^\s,}]+/gi,
-					"$1[REDACTED]",
-				);
+		if (typeof input === "string") return redactString(input, variants);
 		if (typeof input === "bigint")
 			throw new CliError("CLI output cannot be serialized", 1, "API_ERROR");
 		if (!input || typeof input !== "object") return input;
@@ -42,8 +87,14 @@ export function redactSecrets(value: unknown): unknown {
 		try {
 			if (Array.isArray(input)) return input.map(visit);
 			const result: Record<string, unknown> = {};
-			for (const [key, item] of Object.entries(input))
-				result[key] = visit(item);
+			for (const [key, item] of Object.entries(input)) {
+				Object.defineProperty(result, key, {
+					configurable: true,
+					enumerable: true,
+					value: visit(item),
+					writable: true,
+				});
+			}
 			return result;
 		} finally {
 			active.delete(input);
@@ -54,9 +105,8 @@ export function redactSecrets(value: unknown): unknown {
 
 function serialize(value: unknown): string {
 	try {
-		return JSON.stringify(redactSecrets(value), null, 2);
-	} catch (error) {
-		if (error instanceof CliError) throw error;
+		return JSON.stringify(value, null, 2);
+	} catch {
 		throw new CliError("CLI output cannot be serialized", 1, "API_ERROR");
 	}
 }
@@ -65,7 +115,7 @@ export function writeJsonSuccess(context: CommandContext, data: unknown): void {
 	const envelope: JsonSuccessEnvelope = {
 		schemaVersion: JSON_SCHEMA_VERSION,
 		ok: true,
-		data: data === undefined ? null : data,
+		data: data === undefined ? null : redactSecrets(data),
 	};
 	context.stdout.write(`${serialize(envelope)}\n`);
 }
@@ -74,11 +124,17 @@ export function writeCommandOutput(
 	data: unknown,
 	json: boolean,
 ): void {
+	const safeData = redactSecrets(data);
 	if (json) {
-		writeJsonSuccess(context, data);
+		const envelope: JsonSuccessEnvelope = {
+			schemaVersion: JSON_SCHEMA_VERSION,
+			ok: true,
+			data: safeData === undefined ? null : safeData,
+		};
+		context.stdout.write(`${serialize(envelope)}\n`);
 		return;
 	}
-	context.stdout.write(`${serialize(data)}\n`);
+	context.stdout.write(`${serialize(safeData)}\n`);
 }
 export function writeJsonError(
 	context: CommandContext,
@@ -87,7 +143,10 @@ export function writeJsonError(
 	const envelope: JsonErrorEnvelope = {
 		schemaVersion: JSON_SCHEMA_VERSION,
 		ok: false,
-		error,
+		error: {
+			code: error.code,
+			message: redactString(error.message),
+		},
 	};
 	context.stdout.write(`${serialize(envelope)}\n`);
 }

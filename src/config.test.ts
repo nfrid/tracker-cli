@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import {
 	getTrackerConfig,
@@ -33,6 +39,50 @@ describe("tracker configuration", () => {
 			expect(result.config.queue).toBe("child");
 			expect(result.config.boardId).toBeUndefined();
 			expect(result.sources.queue).toBe("project");
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("uses the default status map source when the project omits it", () => {
+		const root = makeTempDirectory();
+		try {
+			writeFileSync(join(root, ".tracker.json"), '{"queue":"BTB"}');
+			const result = resolveTrackerConfig({ cwd: root, env: {} });
+			expect(result.config.statusMap).toEqual({});
+			expect(result.sources.statusMap).toBe("default");
+
+			writeFileSync(
+				join(root, ".tracker.json"),
+				'{"queue":"BTB","statusMap":{}}',
+			);
+			const explicit = resolveTrackerConfig({ cwd: root, env: {} });
+			expect(explicit.config.statusMap).toEqual({});
+			expect(explicit.sources.statusMap).toBe("project");
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("reports a dangling nearest project symlink without falling back", () => {
+		if (process.platform === "win32") return;
+		const root = makeTempDirectory();
+		try {
+			const nested = join(root, "nested");
+			mkdirSync(nested);
+			const parentConfig = join(root, ".tracker.json");
+			writeFileSync(parentConfig, '{"queue":"parent"}');
+			const nearest = join(nested, ".tracker.json");
+			symlinkSync(join(nested, "missing.json"), nearest);
+
+			try {
+				resolveTrackerConfig({ cwd: nested, env: {} });
+				throw new Error("expected dangling symlink error");
+			} catch (error) {
+				expect(error).toBeInstanceOf(TrackerConfigError);
+				expect((error as Error).message).toContain(nearest);
+				expect((error as Error).message).not.toContain("parent");
+			}
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}

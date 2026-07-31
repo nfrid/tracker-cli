@@ -1,4 +1,4 @@
-import { accessSync, constants, readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { CliError } from "./errors.ts";
 
@@ -29,7 +29,7 @@ export type TrackerConfig = {
 export type TrackerProjectConfig = {
 	queue?: string;
 	boardId?: number;
-	statusMap: Record<string, string>;
+	statusMap?: Record<string, string>;
 };
 
 export type TrackerCliConfig = {
@@ -185,7 +185,7 @@ function readNearestProjectConfig(cwd: string): {
 		let exists = false;
 
 		try {
-			accessSync(candidate, constants.F_OK);
+			lstatSync(candidate);
 			exists = true;
 		} catch (error) {
 			if (!isMissingPathError(error)) {
@@ -241,7 +241,7 @@ function parseProjectConfig(path: string): TrackerProjectConfig {
 		if (boardId === undefined) throw projectSchemaError(path);
 	}
 
-	let statusMap: Record<string, string> = {};
+	let statusMap: Record<string, string> | undefined;
 	if (Object.hasOwn(value, "statusMap")) {
 		try {
 			statusMap = parseStatusMap(value.statusMap);
