@@ -1,5 +1,6 @@
 import { getTrackerConfig, type TrackerConfig } from "../config.ts";
 import { CliError } from "../errors.ts";
+import { TrackerApiError } from "../tracker/client.ts";
 import { normalizeOpaqueIdentifier } from "../tracker/identifiers.ts";
 import {
 	isValidTrackerHeaders,
@@ -68,7 +69,7 @@ export async function listChecklistItems(
 	);
 	const built = buildListChecklistItemsRequest(issue);
 	const client = resolveClient(options);
-	const result = await client.request<ChecklistItem[]>(built.path, {
+	const result = await requestSafely<ChecklistItem[]>(client, built.path, {
 		...requestControls(options),
 		method: built.method,
 		version: "v3",
@@ -85,16 +86,18 @@ export async function addChecklistItem(
 ): Promise<ChecklistMutationResponse> {
 	assertServiceOptions(options, "Add checklist options");
 	const built = buildAddChecklistItemRequest(issue, input);
-	const result = await resolveClient(
-		options,
-	).request<ChecklistMutationResponse>(built.path, {
-		...requestControls(options),
-		method: built.method,
-		version: "v3",
-		body: built.body,
-		maxRetries: 0,
-		schema: checklistMutationResponseSchema,
-	});
+	const result = await requestSafely<ChecklistMutationResponse>(
+		resolveClient(options),
+		built.path,
+		{
+			...requestControls(options),
+			method: built.method,
+			version: "v3",
+			body: built.body,
+			maxRetries: 0,
+			schema: checklistMutationResponseSchema,
+		},
+	);
 	return requireMutation(result);
 }
 
@@ -107,7 +110,8 @@ export async function editChecklistItem(
 	assertServiceOptions(options, "Edit checklist options");
 	const client = resolveClient(options);
 	const snapshotRequest = buildListChecklistItemsRequest(issue);
-	const snapshotResponse = await client.request<ChecklistItem[]>(
+	const snapshotResponse = await requestSafely<ChecklistItem[]>(
+		client,
 		snapshotRequest.path,
 		{
 			...requestControls(options),
@@ -119,14 +123,18 @@ export async function editChecklistItem(
 	);
 	const snapshot = validateItems(snapshotResponse, true);
 	const built = buildEditChecklistItemRequest(issue, itemId, snapshot, changes);
-	const result = await client.request<ChecklistMutationResponse>(built.path, {
-		...requestControls(options),
-		method: built.method,
-		version: "v3",
-		body: built.body,
-		maxRetries: 0,
-		schema: checklistMutationResponseSchema,
-	});
+	const result = await requestSafely<ChecklistMutationResponse>(
+		client,
+		built.path,
+		{
+			...requestControls(options),
+			method: built.method,
+			version: "v3",
+			body: built.body,
+			maxRetries: 0,
+			schema: checklistMutationResponseSchema,
+		},
+	);
 	return requireMutation(result);
 }
 
@@ -137,15 +145,17 @@ export async function deleteChecklistItem(
 ): Promise<ChecklistMutationResponse> {
 	assertServiceOptions(options, "Delete checklist item options");
 	const built = buildDeleteChecklistItemRequest(issue, itemId);
-	const result = await resolveClient(
-		options,
-	).request<ChecklistMutationResponse>(built.path, {
-		...requestControls(options),
-		method: built.method,
-		version: "v3",
-		maxRetries: 0,
-		schema: checklistMutationResponseSchema,
-	});
+	const result = await requestSafely<ChecklistMutationResponse>(
+		resolveClient(options),
+		built.path,
+		{
+			...requestControls(options),
+			method: built.method,
+			version: "v3",
+			maxRetries: 0,
+			schema: checklistMutationResponseSchema,
+		},
+	);
 	return requireMutation(result);
 }
 
@@ -155,16 +165,35 @@ export async function clearChecklist(
 ): Promise<ChecklistMutationResponse> {
 	assertServiceOptions(options, "Clear checklist options");
 	const built = buildClearChecklistRequest(issue);
-	const result = await resolveClient(
-		options,
-	).request<ChecklistMutationResponse>(built.path, {
-		...requestControls(options),
-		method: built.method,
-		version: "v3",
-		maxRetries: 0,
-		schema: checklistMutationResponseSchema,
-	});
+	const result = await requestSafely<ChecklistMutationResponse>(
+		resolveClient(options),
+		built.path,
+		{
+			...requestControls(options),
+			method: built.method,
+			version: "v3",
+			maxRetries: 0,
+			schema: checklistMutationResponseSchema,
+		},
+	);
 	return requireMutation(result);
+}
+
+async function requestSafely<T>(
+	client: ChecklistRequestClient,
+	path: string,
+	options: TrackerRequestOptions<T>,
+): Promise<T | undefined | Response> {
+	try {
+		return await client.request<T>(path, options);
+	} catch (error) {
+		if (
+			error instanceof TrackerApiError &&
+			(error.code === "INVALID_RESPONSE" || error.code === "PARSE_ERROR")
+		)
+			throw invalidResponse();
+		throw error;
+	}
 }
 
 function normalizeReadRetries(options: ChecklistServiceOptions): number {
@@ -179,11 +208,12 @@ function normalizeReadRetries(options: ChecklistServiceOptions): number {
 		controls.present && controls.value !== undefined
 			? ownData(controls.value as object, "maxRetries")
 			: { present: false };
-	const value = nestedControls.present
-		? nestedControls.value
-		: nestedRequest.present
-			? nestedRequest.value
-			: direct.value;
+	const value =
+		direct.present && direct.value !== undefined
+			? direct.value
+			: nestedControls.present && nestedControls.value !== undefined
+				? nestedControls.value
+				: nestedRequest.value;
 	return value === undefined ? 2 : Math.min(2, value as number);
 }
 
@@ -324,7 +354,12 @@ function resolveClient(
 	const injected = ownData(options, "client");
 	if (injected.present && injected.value !== undefined)
 		return normalizeInjectedClient(injected.value);
-	return createChecklistClient(options.config ?? getTrackerConfig());
+	const config = ownData(options, "config");
+	return createChecklistClient(
+		(config.present && config.value !== undefined
+			? config.value
+			: getTrackerConfig()) as TrackerConfig,
+	);
 }
 
 function normalizeInjectedClient(value: unknown): ChecklistRequestClient {
@@ -553,23 +588,43 @@ function assertSafeHeaders(value: unknown, label: string): void {
 					"INVALID_ARGUMENT",
 				);
 		}
-		for (let index = 0; index < value.length; index += 1) {
+		const outerLength = Object.getOwnPropertyDescriptor(value, "length");
+		if (
+			outerLength === undefined ||
+			!Object.hasOwn(outerLength, "value") ||
+			outerLength.value !== value.length
+		)
+			throw new CliError(
+				`${label} must contain valid Tracker headers.`,
+				1,
+				"INVALID_ARGUMENT",
+			);
+		for (let index = 0; index < outerLength.value; index += 1) {
 			const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
 			if (
 				descriptor === undefined ||
 				!Object.hasOwn(descriptor, "value") ||
 				!Array.isArray(descriptor.value) ||
-				Object.getPrototypeOf(descriptor.value) !== Array.prototype ||
-				descriptor.value.length !== 2 ||
-				!isSafeHeaderString(descriptor.value[0]) ||
-				!isSafeHeaderString(descriptor.value[1])
+				Object.getPrototypeOf(descriptor.value) !== Array.prototype
 			)
 				throw new CliError(
 					`${label} must contain valid Tracker headers.`,
 					1,
 					"INVALID_ARGUMENT",
 				);
-			for (const pairKey of Reflect.ownKeys(descriptor.value)) {
+			const pair = descriptor.value;
+			const pairLength = Object.getOwnPropertyDescriptor(pair, "length");
+			if (
+				pairLength === undefined ||
+				!Object.hasOwn(pairLength, "value") ||
+				pairLength.value !== 2
+			)
+				throw new CliError(
+					`${label} must contain valid Tracker headers.`,
+					1,
+					"INVALID_ARGUMENT",
+				);
+			for (const pairKey of Reflect.ownKeys(pair)) {
 				if (
 					typeof pairKey !== "string" ||
 					(pairKey !== "length" && pairKey !== "0" && pairKey !== "1")
@@ -579,10 +634,7 @@ function assertSafeHeaders(value: unknown, label: string): void {
 						1,
 						"INVALID_ARGUMENT",
 					);
-				const pairDescriptor = Object.getOwnPropertyDescriptor(
-					descriptor.value,
-					pairKey,
-				);
+				const pairDescriptor = Object.getOwnPropertyDescriptor(pair, pairKey);
 				if (
 					pairDescriptor === undefined ||
 					!Object.hasOwn(pairDescriptor, "value")
@@ -593,6 +645,19 @@ function assertSafeHeaders(value: unknown, label: string): void {
 						"INVALID_ARGUMENT",
 					);
 			}
+			const first = Object.getOwnPropertyDescriptor(pair, "0");
+			const second = Object.getOwnPropertyDescriptor(pair, "1");
+			if (
+				first === undefined ||
+				second === undefined ||
+				!isSafeHeaderString(first.value) ||
+				!isSafeHeaderString(second.value)
+			)
+				throw new CliError(
+					`${label} must contain valid Tracker headers.`,
+					1,
+					"INVALID_ARGUMENT",
+				);
 		}
 	} else if (!isPlainRecord(value)) {
 		throw new CliError(
@@ -707,23 +772,16 @@ function assertSafeConfig(
 	void queue;
 	const board = ownData(value, "boardId");
 	if (board.present && board.value !== undefined) {
-		if (typeof board.value === "number") {
-			if (!Number.isSafeInteger(board.value) || board.value <= 0)
-				throw invalidConfig(label);
-		} else if (typeof board.value === "string") {
-			if (!/^[1-9]\d*$/.test(board.value) || !isSafeConfigString(board.value))
-				throw invalidConfig(label);
-		} else throw invalidConfig(label);
+		if (
+			typeof board.value !== "number" ||
+			!Number.isSafeInteger(board.value) ||
+			board.value <= 0
+		)
+			throw invalidConfig(label);
 	}
 	const status = ownData(value, "statusMap");
-	if (status.present && status.value !== undefined) {
-		if (typeof status.value === "string") {
-			if (!isSafeConfigString(status.value) || status.value.trim() === "")
-				throw invalidConfig(label);
-		} else {
-			assertSafeStatusMap(status.value, label);
-		}
-	}
+	if (status.present && status.value !== undefined)
+		assertSafeStatusMap(status.value, label);
 }
 
 function requireConfigString(

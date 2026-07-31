@@ -1,9 +1,11 @@
 export {
 	addChecklistItem,
 	clearChecklist,
+	createChecklistClient,
 	deleteChecklistItem,
 	editChecklistItem,
 	listChecklistItems,
+	TrackerChecklistClient,
 } from "./client.ts";
 export {
 	buildAddChecklistItemRequest,
@@ -12,6 +14,9 @@ export {
 	buildEditChecklistItemRequest,
 	buildEditChecklistPlan,
 	buildListChecklistItemsRequest,
+	normalizeChecklistDate,
+	normalizeChecklistLimit,
+	normalizeChecklistText,
 } from "./requests.ts";
 export type { ChecklistItem, ChecklistMutationResponse } from "./schemas.ts";
 export {

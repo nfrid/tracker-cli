@@ -100,6 +100,11 @@ describe("public API", () => {
 		expect(typeof api.editChecklistItem).toBe("function");
 		expect(typeof api.deleteChecklistItem).toBe("function");
 		expect(typeof api.clearChecklist).toBe("function");
+		expect(typeof api.createChecklistClient).toBe("function");
+		expect(typeof api.TrackerChecklistClient).toBe("function");
+		expect(typeof api.normalizeChecklistDate).toBe("function");
+		expect(typeof api.normalizeChecklistLimit).toBe("function");
+		expect(typeof api.normalizeChecklistText).toBe("function");
 	});
 
 	test("exports the Phase 13 issue links resource", () => {

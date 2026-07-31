@@ -87,11 +87,16 @@ export {
 	checklistItemsResponseSchema,
 	checklistMutationResponseSchema,
 	clearChecklist,
+	createChecklistClient,
 	DEFAULT_CHECKLIST_LIMIT,
 	deleteChecklistItem,
 	editChecklistItem,
 	listChecklistItems,
 	MAX_CHECKLIST_LIMIT,
+	normalizeChecklistDate,
+	normalizeChecklistLimit,
+	normalizeChecklistText,
+	TrackerChecklistClient,
 } from "./checklists/index.ts";
 export {
 	getJsonErrorCode,
