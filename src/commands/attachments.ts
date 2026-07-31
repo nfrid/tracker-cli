@@ -67,14 +67,20 @@ export const attachmentsCommand: Command = {
 			const config = loadConfig(context);
 			const result =
 				parsed.kind === "upload"
-					? await uploadAttachment(parsed.issue, Bun.file(parsed.file), {
-							config,
-							filename,
-						})
-					: await uploadTemporaryAttachment(Bun.file(parsed.file), {
-							config,
-							filename,
-						});
+					? parsed.filename === undefined
+						? await uploadAttachment(parsed.issue, Bun.file(parsed.file), {
+								config,
+							})
+						: await uploadAttachment(parsed.issue, Bun.file(parsed.file), {
+								config,
+								filename,
+							})
+					: parsed.filename === undefined
+						? await uploadTemporaryAttachment(Bun.file(parsed.file), { config })
+						: await uploadTemporaryAttachment(Bun.file(parsed.file), {
+								config,
+								filename,
+							});
 			writeCommandOutput(context, result, parsed.json);
 			return;
 		}

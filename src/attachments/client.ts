@@ -225,19 +225,21 @@ async function upload(
 		);
 	}
 	const filenameValue = readDataProperty(options, "filename");
-	const filename =
-		filenameValue.value === undefined
-			? "attachment"
-			: normalizeAttachmentFilename(filenameValue.value);
+	const hasFilename =
+		filenameValue.present && filenameValue.value !== undefined;
+	const filename = hasFilename
+		? normalizeAttachmentFilename(filenameValue.value)
+		: inferBlobFilename(file);
 	const built = temporary
-		? buildUploadTemporaryAttachmentRequest(
-				filenameValue.value === undefined ? {} : { filename },
-			)
+		? buildUploadTemporaryAttachmentRequest(hasFilename ? { filename } : {})
 		: buildUploadAttachmentRequest(issue as string, {
-				filename: filenameValue.value === undefined ? undefined : filename,
+				...(hasFilename ? { filename } : {}),
 			});
 	const form = new FormData();
-	form.append("file", file, filename);
+	// Wrapping BunFile keeps Bun from replacing the requested multipart name
+	// with its absolute source path; the Blob remains lazy until fetch reads it.
+	const namedFile = new File([file], filename, { type: file.type });
+	form.append("file", namedFile, filename);
 	const client = resolveClient(options);
 	const result = await client.request<Attachment | AttachmentUploadResponse>(
 		built.path,
@@ -253,6 +255,18 @@ async function upload(
 	);
 	if (!result || result instanceof Response) throw invalidResponse();
 	return result;
+}
+
+function inferBlobFilename(file: Blob): string {
+	const name = (file as Blob & { name?: unknown }).name;
+	if (typeof name !== "string" || name.length === 0) return "attachment";
+	const slash = Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\"));
+	const candidate = slash >= 0 ? name.slice(slash + 1) : name;
+	try {
+		return normalizeAttachmentFilename(candidate);
+	} catch {
+		return "attachment";
+	}
 }
 
 function resolveClient(
