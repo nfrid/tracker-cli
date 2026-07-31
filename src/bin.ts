@@ -15,6 +15,11 @@ import { validateAttachmentCliArgs } from "./commands/attachments.ts";
 import type { CommandContext } from "./commands/types.ts";
 import { loadTrackerEnv } from "./env.ts";
 import { CliError } from "./errors.ts";
+import {
+	buildAddWorklogRequest,
+	buildDeleteWorklogRequest,
+	buildEditWorklogRequest,
+} from "./worklogs/index.ts";
 
 export type CliRunner = (
 	args: string[],
@@ -52,7 +57,8 @@ export async function main(
 		if (
 			!isHelpOrVersion(args) &&
 			!isUpdateDryRun(args) &&
-			!isMutationDryRun(args)
+			!isMutationDryRun(args) &&
+			!isWorklogsGroupInvocation(args)
 		) {
 			await loadEnv();
 		}
@@ -85,10 +91,17 @@ export function isUpdateDryRun(args: string[]): boolean {
 	return getCliCommand(args) === "update" && args.includes("--dry-run");
 }
 
+/** Bare worklogs is a help invocation and must not resolve configuration. */
+export function isWorklogsGroupInvocation(args: string[]): boolean {
+	if (getCliCommand(args) !== "worklogs") return false;
+	return getPositionalAfterOptions(args).length === 1;
+}
+
 /** Resource mutation definitions used by preflight and future resource commands. */
 export const RESOURCE_MUTATION_TABLE = {
 	comments: new Set(["add", "edit", "delete"]),
 	attachments: new Set(["upload", "upload-temp", "delete"]),
+	worklogs: new Set(["add", "edit", "delete"]),
 } as const;
 
 /** Reject malformed or unconfirmed mutations before .env loading or handlers. */
@@ -96,6 +109,10 @@ export function validateMutationPreflight(args: string[]): void {
 	if (isHelpOrVersion(args)) return;
 	validateAttachmentCliArgs(args);
 	const command = getCliCommand(args);
+	if (command === "worklogs") {
+		validateWorklogsMutationPreflight(args);
+		return;
+	}
 	if (command === "comments") {
 		validateCommentsMutationPreflight(args);
 		return;
@@ -153,6 +170,196 @@ export function validateMutationPreflight(args: string[]): void {
 				1,
 				"INVALID_ARGUMENT",
 			);
+		}
+	}
+}
+
+/** Reject worklog deletion hazards and mutation option conflicts before env loading. */
+export function validateWorklogsMutationPreflight(args: string[]): void {
+	if (isHelpOrVersion(args) || getCliCommand(args) !== "worklogs") return;
+	const positional = getPositionalAfterOptions(args);
+	const operation = positional[1];
+	if (!RESOURCE_MUTATION_TABLE.worklogs.has(operation as never)) return;
+	for (const option of [
+		"--limit",
+		"--created-by",
+		"--from",
+		"--to",
+		"--start",
+		"--duration",
+		"--comment",
+		"--comment-file",
+	]) {
+		if (countOptionOccurrences(args, option) > 1) {
+			throw new CliError(
+				`${option} may be supplied only once.`,
+				1,
+				"INVALID_ARGUMENT",
+			);
+		}
+	}
+	for (const option of ["--confirm", "--dry-run"]) {
+		if (countStandaloneFlag(args, option) > 1) {
+			throw new CliError(
+				`${option} may be supplied only once.`,
+				1,
+				"INVALID_ARGUMENT",
+			);
+		}
+	}
+	if (
+		(operation === "add" || operation === "edit") &&
+		args.some((arg) => arg === "--comment" || arg.startsWith("--comment=")) &&
+		args.some(
+			(arg) => arg === "--comment-file" || arg.startsWith("--comment-file="),
+		)
+	) {
+		throw new CliError(
+			"--comment and --comment-file cannot be used together.",
+			1,
+			"INVALID_ARGUMENT",
+		);
+	}
+	if (operation === "add" || operation === "edit") {
+		const positionalCount = operation === "add" ? 3 : 4;
+		if (positional[2] === undefined) {
+			throw missingWorklogMutationArgument("issue", operation);
+		}
+		if (operation === "edit" && positional[3] === undefined) {
+			throw missingWorklogMutationArgument("record-id", operation);
+		}
+		if (positional.length > positionalCount) {
+			throw new CliError(
+				"Unexpected worklog mutation argument.",
+				1,
+				"INVALID_ARGUMENT",
+			);
+		}
+		if (operation === "add") validateRequiredOptionValue(args, "--start");
+		validateRequiredOptionValue(args, "--duration");
+		validateOptionalWorklogValue(args, "--comment", true);
+		validateOptionalWorklogValue(args, "--comment-file", false);
+	}
+	if (operation === "delete") {
+		if (positional[2] === undefined) throw missingWorklogArgument("issue");
+		if (positional[3] === undefined) throw missingWorklogArgument("record-id");
+		if (positional.length > 4) {
+			throw new CliError(
+				"Unexpected worklog delete argument.",
+				1,
+				"INVALID_ARGUMENT",
+			);
+		}
+		const confirmCount = countStandaloneFlag(args, "--confirm");
+		const dryRunCount = countStandaloneFlag(args, "--dry-run");
+		if (confirmCount === 0 && dryRunCount === 0) {
+			throw new CliError(
+				"--confirm is required for live worklog deletion.",
+				1,
+				"INVALID_ARGUMENT",
+			);
+		}
+	}
+	validateWorklogMutationRequest(args, operation as string, positional);
+}
+
+function validateWorklogMutationRequest(
+	args: string[],
+	operation: string,
+	positional: string[],
+): void {
+	const issue = positional[2] as string;
+	if (operation === "delete") {
+		buildDeleteWorklogRequest(issue, positional[3] as string);
+		return;
+	}
+	const duration = readOptionValue(args, "--duration") as string;
+	const comment =
+		countOptionOccurrences(args, "--comment") === 0
+			? {}
+			: { comment: readOptionValue(args, "--comment") as string };
+	if (operation === "add") {
+		buildAddWorklogRequest(issue, {
+			start: readOptionValue(args, "--start") as string,
+			duration,
+			...comment,
+		});
+		return;
+	}
+	buildEditWorklogRequest(positional[2] as string, positional[3] as string, {
+		duration,
+		...comment,
+	});
+}
+
+function missingWorklogArgument(name: "issue" | "record-id"): CliError {
+	return new CliError(
+		`missing required argument '${name}' (worklogs delete <issue> <record-id> [options])`,
+		1,
+		"INVALID_ARGUMENT",
+	);
+}
+
+function missingWorklogMutationArgument(
+	name: "issue" | "record-id",
+	operation: "add" | "edit",
+): CliError {
+	return new CliError(
+		`missing required argument '${name}' (worklogs ${operation} ...)`,
+		1,
+		"INVALID_ARGUMENT",
+	);
+}
+
+function validateRequiredOptionValue(args: string[], option: string): void {
+	if (countOptionOccurrences(args, option) === 0) {
+		throw new CliError(`Missing value for ${option}.`, 1, "INVALID_ARGUMENT");
+	}
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === option) {
+			const value = args[index + 1];
+			if (value === undefined || value.startsWith("--")) {
+				throw new CliError(
+					`Missing value for ${option}.`,
+					1,
+					"INVALID_ARGUMENT",
+				);
+			}
+			index += 1;
+			continue;
+		}
+		if (arg?.startsWith(`${option}=`) && arg.length === option.length + 1) {
+			throw new CliError(`Missing value for ${option}.`, 1, "INVALID_ARGUMENT");
+		}
+	}
+}
+
+function validateOptionalWorklogValue(
+	args: string[],
+	option: string,
+	allowEmptyInline: boolean,
+): void {
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === option) {
+			const value = args[index + 1];
+			if (value === undefined || value.startsWith("--")) {
+				throw new CliError(
+					`Missing value for ${option}.`,
+					1,
+					"INVALID_ARGUMENT",
+				);
+			}
+			index += 1;
+			continue;
+		}
+		if (
+			arg?.startsWith(`${option}=`) &&
+			!allowEmptyInline &&
+			arg.length === option.length + 1
+		) {
+			throw new CliError(`Missing value for ${option}.`, 1, "INVALID_ARGUMENT");
 		}
 	}
 }
@@ -234,6 +441,7 @@ function missingDeleteArgument(name: "issue" | "comment-id"): CliError {
 export function isMutationDryRun(args: string[]): boolean {
 	if (isUpdateDryRun(args)) return true;
 	if (isCommentsMutationDryRun(args)) return true;
+	if (isWorklogsMutationDryRun(args)) return true;
 	if (getCliCommand(args) !== "attachments") return false;
 	const positional = getPositionalAfterOptions(args);
 	if (!RESOURCE_MUTATION_TABLE.attachments.has(positional[1] as never))
@@ -243,6 +451,30 @@ export function isMutationDryRun(args: string[]): boolean {
 
 export function isAttachmentsMutationDryRun(args: string[]): boolean {
 	return getCliCommand(args) === "attachments" && isMutationDryRun(args);
+}
+
+/** Recognize only a genuine worklog mutation dry-run flag. */
+export function isWorklogsMutationDryRun(args: string[]): boolean {
+	if (getCliCommand(args) !== "worklogs") return false;
+	const positional = getPositionalAfterOptions(args);
+	const operation = positional[1];
+	if (!RESOURCE_MUTATION_TABLE.worklogs.has(operation as never)) return false;
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === undefined) continue;
+		if (PRE_FLIGHT_VALUE_OPTIONS.has(arg)) {
+			if (args[index + 1] === "--dry-run") return false;
+			index += 1;
+			continue;
+		}
+		if (
+			arg.startsWith("--") &&
+			PRE_FLIGHT_VALUE_OPTIONS.has(arg.slice(0, arg.indexOf("=")))
+		)
+			continue;
+		if (arg === "--dry-run") return true;
+	}
+	return false;
 }
 
 /** Preserve the Phase 10 public alias and its exact argument semantics. */
@@ -276,6 +508,20 @@ export function isCommentsMutationDryRun(args: string[]): boolean {
 
 function hasStandaloneFlag(args: string[], target: string): boolean {
 	return countStandaloneFlag(args, target) > 0;
+}
+
+function countOptionOccurrences(args: string[], target: string): number {
+	let count = 0;
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === target) {
+			count += 1;
+			index += 1;
+			continue;
+		}
+		if (arg?.startsWith(`${target}=`)) count += 1;
+	}
+	return count;
 }
 
 function countStandaloneFlag(args: string[], target: string): number {
@@ -331,6 +577,13 @@ const PRE_FLIGHT_VALUE_OPTIONS = new Set([
 	"--attachment-id",
 	"--file",
 	"--filename",
+	"--created-by",
+	"--from",
+	"--to",
+	"--start",
+	"--duration",
+	"--comment",
+	"--comment-file",
 ]);
 
 function getPositionalAfterOptions(args: string[]): string[] {

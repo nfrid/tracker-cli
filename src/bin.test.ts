@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { type CliRunner, isCommentsMutationDryRun, main } from "./bin.ts";
+import {
+	type CliRunner,
+	isCommentsMutationDryRun,
+	isWorklogsGroupInvocation,
+	main,
+} from "./bin.ts";
 import { runCli } from "./cli.ts";
 import type { CommandContext } from "./commands/types.ts";
 
@@ -12,6 +17,27 @@ type CliProcessResult = {
 const binPath = new URL("./bin.ts", import.meta.url).pathname;
 
 describe("bin JSON and human error routing", () => {
+	test("recognizes worklog group help and preflights required mutation values", async () => {
+		expect(isWorklogsGroupInvocation(["worklogs"])).toBe(true);
+		expect(isWorklogsGroupInvocation(["worklogs", "--json"])).toBe(true);
+		expect(isWorklogsGroupInvocation(["worklogs", "list", "I"])).toBe(false);
+		for (const args of [
+			["--json", "worklogs", "add", "--duration", "PT1H"],
+			["--json", "worklogs", "edit", "I", "--duration", "PT1H"],
+		]) {
+			let loads = 0;
+			const result = await runMain(args, async () => {
+				loads += 1;
+			});
+			expect(loads).toBe(0);
+			expect(result.exitCode).not.toBe(0);
+			expect(JSON.parse(result.stdout)).toMatchObject({
+				ok: false,
+				error: { code: "INVALID_ARGUMENT" },
+			});
+		}
+	});
+
 	test("preflights live attachment delete and duplicate upload flags before env loading", async () => {
 		for (const args of [
 			["--json", "attachments", "delete", "I", "A"],

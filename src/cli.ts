@@ -24,6 +24,10 @@ import { statusCommand } from "./commands/status.ts";
 import { transitionsCommand } from "./commands/transitions.ts";
 import type { CommandContext, OutputPreferences } from "./commands/types.ts";
 import { updateCommand } from "./commands/update.ts";
+import {
+	registerWorklogsCommands,
+	worklogsCommand,
+} from "./commands/worklogs.ts";
 import { CliError } from "./errors.ts";
 import { TrackerApiError } from "./tracker/client.ts";
 
@@ -321,6 +325,16 @@ Environment:
 		{ includeConfig: false },
 	);
 
+	registerResourceCommand(
+		program,
+		{
+			name: worklogsCommand.name,
+			description: worklogsCommand.description,
+			register: (group) => registerWorklogsCommands(group, context),
+		},
+		{ includeConfig: false },
+	);
+
 	const config = program
 		.command(configCommand.name)
 		.description(configCommand.description);
@@ -528,7 +542,7 @@ export async function runCli(
 			(isBareConfigInvocation(args) || !hasCommand(args))
 		) {
 			throw new CliError(
-				"A command is required (issue, attachments, comments, create, update, transitions, status, search, or config operation)",
+				"A command is required (issue, attachments, comments, worklogs, create, update, transitions, status, search, or config operation)",
 				1,
 				"INVALID_ARGUMENT",
 			);
@@ -670,6 +684,7 @@ const CLI_COMMANDS = new Set([
 	"status",
 	"config",
 	"comments",
+	"worklogs",
 ]);
 
 const CLI_OPTIONS_WITH_VALUES = new Set([
@@ -702,6 +717,13 @@ const CLI_OPTIONS_WITH_VALUES = new Set([
 	"--text-file",
 	"--markup-type",
 	"--attachment-id",
+	"--created-by",
+	"--from",
+	"--to",
+	"--start",
+	"--duration",
+	"--comment",
+	"--comment-file",
 ]);
 
 function hasCommand(args: string[]): boolean {

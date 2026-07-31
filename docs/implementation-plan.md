@@ -238,7 +238,7 @@ exclusive files with sanitized names and deterministic collision suffixes.
 
 ### Phase 12: Worklogs
 
-Status: planned.
+Status: complete.
 
 Add issue worklog list, global search, add, edit, and confirmed delete. Validate
 timestamps and ISO-8601 durations locally, cap all collections, preserve exact
