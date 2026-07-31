@@ -232,10 +232,19 @@ export function validateWorklogsMutationPreflight(args: string[]): void {
 		}
 		if (operation === "add") validateRequiredOptionValue(args, "--start");
 		validateRequiredOptionValue(args, "--duration");
+		validateOptionalWorklogValue(args, "--comment", true);
+		validateOptionalWorklogValue(args, "--comment-file", false);
 	}
 	if (operation === "delete") {
 		if (positional[2] === undefined) throw missingWorklogArgument("issue");
 		if (positional[3] === undefined) throw missingWorklogArgument("record-id");
+		if (positional.length > 4) {
+			throw new CliError(
+				"Unexpected worklog delete argument.",
+				1,
+				"INVALID_ARGUMENT",
+			);
+		}
 		const confirmCount = countStandaloneFlag(args, "--confirm");
 		const dryRunCount = countStandaloneFlag(args, "--dry-run");
 		if (confirmCount === 0 && dryRunCount === 0) {
@@ -286,6 +295,38 @@ function validateRequiredOptionValue(args: string[], option: string): void {
 			continue;
 		}
 		if (arg?.startsWith(`${option}=`) && arg.length === option.length + 1) {
+			throw new CliError(`Missing value for ${option}.`, 1, "INVALID_ARGUMENT");
+		}
+	}
+}
+
+function validateOptionalWorklogValue(
+	args: string[],
+	option: string,
+	allowEmptyInline: boolean,
+): void {
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === option) {
+			const value = args[index + 1];
+			if (
+				value === undefined ||
+				(value.startsWith("--") && value !== "--dry-run")
+			) {
+				throw new CliError(
+					`Missing value for ${option}.`,
+					1,
+					"INVALID_ARGUMENT",
+				);
+			}
+			index += 1;
+			continue;
+		}
+		if (
+			arg?.startsWith(`${option}=`) &&
+			!allowEmptyInline &&
+			arg.length === option.length + 1
+		) {
 			throw new CliError(`Missing value for ${option}.`, 1, "INVALID_ARGUMENT");
 		}
 	}

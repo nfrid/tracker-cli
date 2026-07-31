@@ -64,6 +64,28 @@ describe("worklogs CLI", () => {
 			],
 			["--json", "worklogs", "edit", "I", "--duration", "PT1H"],
 			["--json", "worklogs", "edit", "I", "7", "--duration", "--dry-run"],
+			[
+				"--json",
+				"worklogs",
+				"add",
+				"I",
+				"--start",
+				"2024-01-01T00:00:00Z",
+				"--duration",
+				"PT1H",
+				"--comment",
+			],
+			[
+				"--json",
+				"worklogs",
+				"edit",
+				"I",
+				"7",
+				"--duration",
+				"PT1H",
+				"--comment-file",
+			],
+			["--json", "worklogs", "delete", "I", "7", "extra", "--confirm"],
 		]) {
 			let loads = 0;
 			const result = streams();
@@ -93,6 +115,7 @@ describe("worklogs CLI", () => {
 				"2024-01-01T00:00:00Z",
 				"--duration",
 				"P6W",
+				"--comment=",
 				"--dry-run",
 			],
 			["worklogs", "edit", "I", "7", "--duration", "PT300M", "--dry-run"],

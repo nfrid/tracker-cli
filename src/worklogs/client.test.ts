@@ -134,6 +134,38 @@ describe("worklog service adapter", () => {
 		}
 	});
 
+	test("retries list GET once for 429 and safely maps malformed schema", async () => {
+		const originalFetch = globalThis.fetch;
+		const config = {
+			baseUrl: "https://tracker.test/v2",
+			token: "secret",
+			authType: "oauth",
+			orgId: "org",
+			statusMap: {},
+		} as const;
+		try {
+			let attempts = 0;
+			globalThis.fetch = (async () => {
+				attempts += 1;
+				if (attempts === 1)
+					return new Response("busy", {
+						status: 429,
+						headers: { "retry-after": "0" },
+					});
+				return Response.json([responseWorklog]);
+			}) as unknown as typeof fetch;
+			expect(await listWorklogs("I", { config })).toHaveLength(1);
+			expect(attempts).toBe(2);
+			globalThis.fetch = (async () =>
+				Response.json([{ id: "secret-body" }])) as unknown as typeof fetch;
+			await expect(listWorklogs("I", { config })).rejects.toMatchObject({
+				name: "TrackerApiError",
+			});
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
 	test("never retries mutation HTTP failures and honors a real aborted signal", async () => {
 		const originalFetch = globalThis.fetch;
 		const config = {
@@ -145,19 +177,27 @@ describe("worklog service adapter", () => {
 		} as const;
 		try {
 			for (const status of [429, 500]) {
-				let fetches = 0;
-				globalThis.fetch = (async () => {
-					fetches += 1;
-					return new Response("secret-body", { status });
-				}) as unknown as typeof fetch;
-				await expect(
-					addWorklog(
-						"I",
-						{ start: "2024-01-01T00:00:00Z", duration: "PT1H" },
-						{ config },
-					),
-				).rejects.toMatchObject({ name: "TrackerApiError" });
-				expect(fetches).toBe(1);
+				for (const operation of ["POST", "PATCH", "DELETE"] as const) {
+					let fetches = 0;
+					globalThis.fetch = (async () => {
+						fetches += 1;
+						return new Response("secret-body", { status });
+					}) as unknown as typeof fetch;
+					const result =
+						operation === "POST"
+							? addWorklog(
+									"I",
+									{ start: "2024-01-01T00:00:00Z", duration: "PT1H" },
+									{ config },
+								)
+							: operation === "PATCH"
+								? editWorklog("I", "1", { duration: "PT1H" }, { config })
+								: deleteWorklog("I", "1", { config });
+					await expect(result).rejects.toMatchObject({
+						name: "TrackerApiError",
+					});
+					expect(fetches).toBe(1);
+				}
 			}
 			let fetches = 0;
 			globalThis.fetch = (async () => {
@@ -200,8 +240,14 @@ describe("worklog service adapter", () => {
 
 	test("reads only own nested control properties despite prototype pollution", async () => {
 		const pollutedPrototype = Object.prototype as Record<string, unknown>;
-		const original = pollutedPrototype.maxRetries;
-		pollutedPrototype.maxRetries = 99;
+		const originals = {
+			maxRetries: pollutedPrototype.maxRetries,
+			timeoutMs: pollutedPrototype.timeoutMs,
+			signal: pollutedPrototype.signal,
+		};
+		pollutedPrototype.maxRetries = 1;
+		pollutedPrototype.timeoutMs = 1;
+		pollutedPrototype.signal = {};
 		const calls: Array<Record<string, unknown>> = [];
 		const client = {
 			request: async (_path: string, options: Record<string, unknown>) => {
@@ -211,10 +257,15 @@ describe("worklog service adapter", () => {
 		} as never;
 		try {
 			await listWorklogs("I", { client, request: {} });
+			expect(Object.hasOwn(calls[0] ?? {}, "maxRetries")).toBe(true);
 			expect(calls[0]?.maxRetries).toBe(2);
+			expect(Object.hasOwn(calls[0] ?? {}, "timeoutMs")).toBe(false);
+			expect(Object.hasOwn(calls[0] ?? {}, "signal")).toBe(false);
 		} finally {
-			if (original === undefined) delete pollutedPrototype.maxRetries;
-			else pollutedPrototype.maxRetries = original;
+			for (const [key, value] of Object.entries(originals)) {
+				if (value === undefined) delete pollutedPrototype[key];
+				else pollutedPrototype[key] = value;
+			}
 		}
 	});
 });

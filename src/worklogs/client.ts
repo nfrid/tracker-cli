@@ -258,7 +258,7 @@ function requestControls(
 ): WorklogRequestControls {
 	const request = nestedControls(options, "request");
 	const controls = nestedControls(options, "controls");
-	const result: WorklogRequestControls = {};
+	const result = Object.create(null) as WorklogRequestControls;
 	for (const key of REQUEST_CONTROL_KEYS) {
 		const direct = readDataProperty(options, key);
 		const fromControls = readDataProperty(controls, key);
@@ -284,9 +284,13 @@ function nestedControls(
 
 function readRetryCount(options: Record<string, unknown>): number {
 	const controls = requestControls(options);
-	const retries = controls.maxRetries;
+	const retries = readDataProperty(controls, "maxRetries").value;
 	if (retries === undefined) return DEFAULT_MAX_READ_RETRIES;
-	if (!Number.isSafeInteger(retries) || retries < 0) {
+	if (
+		typeof retries !== "number" ||
+		!Number.isSafeInteger(retries) ||
+		retries < 0
+	) {
 		throw invalidArgument("maxRetries must be a non-negative integer.");
 	}
 	return Math.min(retries, DEFAULT_MAX_READ_RETRIES);
