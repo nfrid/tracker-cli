@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { CommandContext } from "../commands/types.ts";
+import { TrackerConfigError } from "../config.ts";
 import { CliError } from "../errors.ts";
 import { TrackerApiError } from "../tracker/client.ts";
 import {
@@ -62,6 +63,10 @@ export function getJsonErrorMessage(
 	error: unknown,
 	code = getJsonErrorCode(error),
 ): string {
+	if (error instanceof TrackerConfigError && error.exposeMessage) {
+		return String(redactSecrets(error.message));
+	}
+
 	if (code === "CONFIG_ERROR") {
 		return "Tracker configuration is invalid";
 	}

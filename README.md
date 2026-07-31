@@ -38,6 +38,8 @@ Use `--json` before or after a command to receive a versioned envelope:
 tracker-cli --json issue BTB-123
 tracker-cli issue BTB-123 --json --raw
 tracker-cli attachments BTB-123 --json
+tracker-cli config show --json
+tracker-cli config check
 ```
 
 Success responses have the shape `{ "schemaVersion": 1, "ok": true, "data": ... }`;
@@ -53,6 +55,24 @@ Create `.env` from `.env.example` and provide Yandex Tracker credentials:
 - `YANDEX_TRACKER_ORG_ID` — organization ID for `X-Org-ID`
 - `YANDEX_TRACKER_CLOUD_ORG_ID` — optional cloud organization ID for
   `X-Cloud-Org-ID`
+
+Non-secret defaults can be stored in the nearest-parent `.tracker.json`:
+
+```json
+{
+  "queue": "BTB",
+  "boardId": 42,
+  "statusMap": { "review": "readyForReview" }
+}
+```
+
+Only `queue`, `boardId`, and `statusMap` are accepted in that file; credentials
+must remain in environment variables. Values resolve field-by-field in
+CLI options, environment variables (`YANDEX_TRACKER_QUEUE`,
+`YANDEX_TRACKER_BOARD_ID`, `YANDEX_TRACKER_STATUS_MAP`), project file, and
+default order. Inspect the sanitized result with `tracker-cli config show`
+and validate credentials with `tracker-cli config check`. Use `--json` for the
+versioned output envelope.
 
 ## Programmatic API
 
