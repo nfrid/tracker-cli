@@ -11,9 +11,9 @@ import {
 	sanitizeFilename,
 } from "./filenames.ts";
 import type {
+	DownloadedAttachment,
 	DownloadIssueAttachmentsOptions,
 	DownloadIssueAttachmentsResult,
-	DownloadedAttachment,
 } from "./types.ts";
 
 export async function downloadIssueAttachments(
@@ -52,7 +52,7 @@ export async function downloadIssueAttachments(
 }
 
 export type {
+	DownloadedAttachment,
 	DownloadIssueAttachmentsOptions,
 	DownloadIssueAttachmentsResult,
-	DownloadedAttachment,
 } from "./types.ts";

@@ -1,6 +1,6 @@
+import { CliError } from "../errors.ts";
 import { formatIssue } from "../issues/format.ts";
 import { getIssue } from "../issues/get-issue.ts";
-import { CliError } from "../errors.ts";
 import type { IssueFields } from "../issues/types.ts";
 import type { Command } from "./types.ts";
 

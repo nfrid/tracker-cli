@@ -18,5 +18,5 @@ export async function getIssue(
 	return loadIssueFields(tracker, issueKey, fields);
 }
 
-export { ALL_ISSUE_FIELDS, DEFAULT_ISSUE_FIELDS };
 export type { GetIssueOptions, IssueFields } from "./types.ts";
+export { ALL_ISSUE_FIELDS, DEFAULT_ISSUE_FIELDS };

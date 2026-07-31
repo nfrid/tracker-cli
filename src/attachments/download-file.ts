@@ -1,7 +1,7 @@
 import { isJsonObject } from "../lib/json.ts";
 import type { TrackerClient } from "../tracker/client.ts";
-import type { AttachmentLink } from "./types.ts";
 import { isJsonResponse } from "./filenames.ts";
+import type { AttachmentLink } from "./types.ts";
 
 export async function downloadAttachmentFile(
 	tracker: TrackerClient,
@@ -41,7 +41,6 @@ export async function downloadAttachmentFile(
 	}
 
 	throw (
-		lastError ??
-		new Error(`Failed to download attachment ${attachment.id}`)
+		lastError ?? new Error(`Failed to download attachment ${attachment.id}`)
 	);
 }

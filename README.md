@@ -67,6 +67,11 @@ const formatted = formatIssue(issue);
 human-oriented shaping. `downloadIssueAttachments` mirrors `attachments`. The
 CLI bin remains available for direct and agent workflows.
 
+## Implementation roadmap
+
+See [docs/implementation-plan.md](docs/implementation-plan.md) for the phased
+search, mutation, workflow, and compatibility plan.
+
 ## Scripts
 
 - `bun run typecheck` — TypeScript validation
