@@ -1,49 +1,67 @@
 import type { z } from "zod";
 import type { TrackerConfig } from "../config.ts";
 import {
+	parseResponse,
+	request,
+	type TrackerHeaders,
+	type TrackerRequestOptions,
+} from "./request.ts";
+import {
 	type IssueWithComments,
+	issueCountResponseSchema,
+	issueMutationResponseSchema,
+	issueSearchResponseSchema,
 	issueWithCommentsSchema,
 	type JsonObject,
 	type JsonValue,
 	jsonArraySchema,
 	jsonObjectSchema,
+	resolutionsResponseSchema,
+	transitionsResponseSchema,
 } from "./schemas.ts";
 
-export class TrackerApiError extends Error {
-	constructor(
-		message: string,
-		readonly status: number,
-		readonly responseBody: string,
-	) {
-		super(message);
-		this.name = "TrackerApiError";
-	}
-}
+export { TrackerApiError } from "./request.ts";
+
+export type TrackerRequestControls = Pick<
+	TrackerRequestOptions,
+	"headers" | "timeoutMs" | "signal" | "maxRetries" | "maxRetryDelayMs"
+>;
 
 const COMMENTS_PER_PAGE = 100;
 
 export class TrackerClient {
 	constructor(private readonly config: TrackerConfig) {}
 
-	async getIssue(issueKey: string): Promise<JsonObject> {
+	async getIssue(
+		issueKey: string,
+		options: TrackerRequestControls = {},
+	): Promise<JsonObject> {
 		return this.getJson(
 			`/issues/${encodeURIComponent(issueKey)}`,
 			jsonObjectSchema,
+			options,
 		);
 	}
 
-	async getIssueComments(issueKey: string): Promise<JsonValue[]> {
+	async getIssueComments(
+		issueKey: string,
+		options: TrackerRequestControls = {},
+	): Promise<JsonValue[]> {
 		return this.getPaginatedJson(
 			`/issues/${encodeURIComponent(issueKey)}/comments`,
 			COMMENTS_PER_PAGE,
 			jsonArraySchema,
+			options,
 		);
 	}
 
-	async getIssueWithComments(issueKey: string): Promise<IssueWithComments> {
+	async getIssueWithComments(
+		issueKey: string,
+		options: TrackerRequestControls = {},
+	): Promise<IssueWithComments> {
 		const [issue, comments] = await Promise.all([
-			this.getIssue(issueKey),
-			this.getIssueComments(issueKey),
+			this.getIssue(issueKey, options),
+			this.getIssueComments(issueKey, options),
 		]);
 
 		return issueWithCommentsSchema.parse({
@@ -52,27 +70,168 @@ export class TrackerClient {
 		});
 	}
 
-	private async getJson<T>(path: string, schema: z.ZodType<T>): Promise<T> {
-		const response = await this.get(path);
+	/** Search is a read operation at the API level, but Tracker exposes it as POST. */
+	async searchIssues(
+		query: JsonObject = {},
+		options: TrackerRequestControls = {},
+	): Promise<JsonObject[]> {
+		return request<JsonObject[]>(this.config, "/issues/_search", {
+			...options,
+			method: "POST",
+			body: query,
+			schema: issueSearchResponseSchema,
+		});
+	}
 
-		return schema.parse(await response.json());
+	async countIssues(
+		query: JsonObject = {},
+		options: TrackerRequestControls = {},
+	): Promise<number> {
+		const count = await request<number | { count: number }>(
+			this.config,
+			"/issues/_count",
+			{
+				...options,
+				method: "POST",
+				body: query,
+				schema: issueCountResponseSchema,
+			},
+		);
+
+		return typeof count === "number" ? count : count.count;
+	}
+
+	async createIssue(
+		issue: JsonObject,
+		options: TrackerRequestControls = {},
+	): Promise<JsonObject> {
+		return request<JsonObject>(this.config, "/issues", {
+			...options,
+			method: "POST",
+			body: issue,
+			schema: issueMutationResponseSchema,
+		});
+	}
+
+	async updateIssue(
+		issueKey: string,
+		changes: JsonObject,
+		options: TrackerRequestControls = {},
+	): Promise<JsonObject> {
+		return request<JsonObject>(
+			this.config,
+			`/issues/${encodeURIComponent(issueKey)}`,
+			{
+				...options,
+				method: "PATCH",
+				body: changes,
+				schema: issueMutationResponseSchema,
+			},
+		);
+	}
+
+	async getTransitions(
+		issueKey: string,
+		options: TrackerRequestControls = {},
+	): Promise<JsonObject[]> {
+		return request<JsonObject[]>(
+			this.config,
+			`/issues/${encodeURIComponent(issueKey)}/transitions`,
+			{
+				...options,
+				method: "GET",
+				schema: transitionsResponseSchema,
+			},
+		);
+	}
+
+	async getIssueTransitions(
+		issueKey: string,
+		options: TrackerRequestControls = {},
+	): Promise<JsonObject[]> {
+		return this.getTransitions(issueKey, options);
+	}
+
+	async getResolutions(
+		issueKey: string,
+		transitionIdOrOptions?: string | TrackerRequestControls,
+		options: TrackerRequestControls = {},
+	): Promise<JsonObject[]> {
+		const transitionId =
+			typeof transitionIdOrOptions === "string"
+				? transitionIdOrOptions
+				: undefined;
+		const requestOptions =
+			typeof transitionIdOrOptions === "string"
+				? options
+				: (transitionIdOrOptions ?? {});
+		const path = transitionId
+			? `/issues/${encodeURIComponent(issueKey)}/transitions/${encodeURIComponent(transitionId)}/resolutions`
+			: `/issues/${encodeURIComponent(issueKey)}/resolutions`;
+
+		return request<JsonObject[]>(this.config, path, {
+			...requestOptions,
+			method: "GET",
+			schema: resolutionsResponseSchema,
+		});
+	}
+
+	async getIssueResolutions(
+		issueKey: string,
+		transitionId: string,
+		options: TrackerRequestControls = {},
+	): Promise<JsonObject[]> {
+		return this.getResolutions(issueKey, transitionId, options);
+	}
+
+	async getRaw(
+		path: string,
+		searchParams: Record<string, string> = {},
+		headers: Record<string, string> = {},
+		options: TrackerRequestControls = {},
+	): Promise<Response> {
+		return request(this.config, path, {
+			...options,
+			method: "GET",
+			query: searchParams,
+			headers: mergeHeaders(headers, options.headers),
+		});
+	}
+
+	private async getJson<T>(
+		path: string,
+		schema: z.ZodType<T>,
+		options: TrackerRequestControls,
+	): Promise<T> {
+		return request<T>(this.config, path, {
+			...options,
+			method: "GET",
+			schema,
+		});
 	}
 
 	private async getPaginatedJson<T>(
 		path: string,
 		perPage: number,
 		schema: z.ZodType<T[]>,
+		options: TrackerRequestControls,
 	): Promise<T[]> {
 		const items: T[] = [];
 		let page = 1;
 		let totalPages: number | undefined;
 
 		while (totalPages === undefined || page <= totalPages) {
-			const response = await this.get(path, {
-				page: String(page),
-				perPage: String(perPage),
-			});
-			const pageItems = schema.parse(await response.json());
+			const response = await this.getRaw(
+				path,
+				{
+					page: String(page),
+					perPage: String(perPage),
+				},
+				{},
+				options,
+			);
+			const pageItems =
+				(await parseResponse(response, schema, this.config.token)) ?? [];
 
 			items.push(...pageItems);
 
@@ -87,76 +246,21 @@ export class TrackerClient {
 
 		return items;
 	}
+}
 
-	async getRaw(
-		path: string,
-		searchParams: Record<string, string> = {},
-		headers: Record<string, string> = {},
-	): Promise<Response> {
-		const url = this.createUrl(path, searchParams);
-		const response = await fetch(url, {
-			headers: { ...this.createHeaders(), ...headers },
-		});
+function mergeHeaders(
+	base: TrackerHeaders,
+	extra: TrackerHeaders | undefined,
+): Headers {
+	const headers = new Headers(base);
 
-		if (!response.ok) {
-			const body = await response.text();
-
-			throw new TrackerApiError(
-				`Yandex Tracker API request failed with ${response.status} ${response.statusText}`,
-				response.status,
-				body,
-			);
+	if (extra) {
+		for (const [key, value] of new Headers(extra)) {
+			headers.set(key, value);
 		}
-
-		return response;
 	}
 
-	private async get(
-		path: string,
-		searchParams: Record<string, string> = {},
-	): Promise<Response> {
-		return this.getRaw(path, searchParams);
-	}
-
-	private createUrl(path: string, searchParams: Record<string, string>): URL {
-		const baseUrl = this.config.baseUrl.endsWith("/")
-			? this.config.baseUrl.slice(0, -1)
-			: this.config.baseUrl;
-		const url =
-			path.startsWith("http://") || path.startsWith("https://")
-				? new URL(path)
-				: new URL(`${baseUrl}${path}`);
-
-		for (const [key, value] of Object.entries(searchParams)) {
-			url.searchParams.set(key, value);
-		}
-
-		return url;
-	}
-
-	private createHeaders(): Record<string, string> {
-		return {
-			Accept: "application/json",
-			Authorization: `${this.authScheme()} ${this.config.token}`,
-			...this.organizationHeader(),
-		};
-	}
-
-	private authScheme(): "OAuth" | "Bearer" {
-		return this.config.authType === "oauth" ? "OAuth" : "Bearer";
-	}
-
-	private organizationHeader(): Record<string, string> {
-		if (this.config.cloudOrgId) {
-			return { "X-Cloud-Org-ID": this.config.cloudOrgId };
-		}
-
-		if (this.config.orgId) {
-			return { "X-Org-ID": this.config.orgId };
-		}
-
-		return {};
-	}
+	return headers;
 }
 
 function readTotalPagesHeader(
