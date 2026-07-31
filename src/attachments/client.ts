@@ -63,6 +63,10 @@ const TRUSTED_BLOB_TYPE_GETTER = Object.getOwnPropertyDescriptor(
 	Blob.prototype,
 	"type",
 )?.get;
+const TRUSTED_BLOB_NAME_GETTER = Object.getOwnPropertyDescriptor(
+	Blob.prototype,
+	"name",
+)?.get;
 const TRUSTED_FILE_NAME_GETTER =
 	typeof File === "undefined"
 		? undefined
@@ -313,9 +317,13 @@ function inferBlobFilename(file: Blob): string {
 	}
 	if (ownName && Object.hasOwn(ownName, "value")) {
 		name = ownName.value;
-	} else if (TRUSTED_FILE_NAME_GETTER && file instanceof File) {
+	} else {
 		try {
-			name = Reflect.apply(TRUSTED_FILE_NAME_GETTER, file, []);
+			if (TRUSTED_FILE_NAME_GETTER && file instanceof File) {
+				name = Reflect.apply(TRUSTED_FILE_NAME_GETTER, file, []);
+			} else if (TRUSTED_BLOB_NAME_GETTER) {
+				name = Reflect.apply(TRUSTED_BLOB_NAME_GETTER, file, []);
+			}
 		} catch {
 			throw new CliError(
 				"Attachment file metadata is invalid.",

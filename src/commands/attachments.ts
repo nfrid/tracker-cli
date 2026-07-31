@@ -65,6 +65,7 @@ export function validateAttachmentCliArgs(args: string[]): void {
 		if (!arg.startsWith("-")) positional.push(arg);
 	}
 	const operation = positional[1];
+	// --json is intentionally idempotent: root, group, and leaf positions may all set it.
 	const allowed =
 		operation === "list"
 			? ["--limit"]

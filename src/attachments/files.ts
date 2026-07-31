@@ -1,6 +1,13 @@
-import { mkdir, mkdtemp, open, realpath, unlink } from "node:fs/promises";
+import {
+	lstat,
+	mkdir,
+	mkdtemp,
+	open,
+	realpath,
+	unlink,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { CliError } from "../errors.ts";
 import {
 	ensureExtension,
@@ -77,6 +84,7 @@ export async function writeAttachmentResponse(
 	let completed = false;
 	let cancelReader: { cancel(): Promise<void> } | undefined;
 	let releaseReader: (() => void) | undefined;
+	let failed = false;
 	let primaryError: unknown;
 	try {
 		if (response.body) {
@@ -96,6 +104,7 @@ export async function writeAttachmentResponse(
 		}
 		completed = true;
 	} catch (error) {
+		failed = true;
 		primaryError = error;
 	} finally {
 		if (!completed && cancelReader)
@@ -115,7 +124,7 @@ export async function writeAttachmentResponse(
 		if (!completed || closeFailed)
 			await unlink(target.path).catch(() => undefined);
 	}
-	if (primaryError !== undefined)
+	if (failed || primaryError !== undefined)
 		throw new CliError(
 			"Attachment download could not be written.",
 			1,
@@ -128,8 +137,18 @@ async function openUnique(
 	directory: string,
 	filename: string,
 ): Promise<{ path: string; handle: Awaited<ReturnType<typeof open>> }> {
-	const root = resolve(directory);
+	let root: string;
+	try {
+		root = await realpath(resolve(directory));
+	} catch {
+		throw new CliError(
+			"Attachment output directory is not usable.",
+			1,
+			"API_ERROR",
+		);
+	}
 	for (let index = 0; index < 10_000; index += 1) {
+		await verifyOutputRoot(root);
 		const candidate = index === 0 ? filename : addSuffix(filename, index);
 		const path = resolve(join(root, candidate));
 		const containment = relative(root, path);
@@ -145,9 +164,22 @@ async function openUnique(
 			);
 		}
 		try {
-			return { path, handle: await open(path, "wx") };
+			const handle = await open(path, "wx");
+			try {
+				await verifyOpenedTarget(root, path, handle);
+				return { path, handle };
+			} catch {
+				await handle.close().catch(() => undefined);
+				await unlink(path).catch(() => undefined);
+				throw new CliError(
+					"Attachment output file could not be created.",
+					1,
+					"API_ERROR",
+				);
+			}
 		} catch (error) {
 			if (isAlreadyExists(error)) continue;
+			if (error instanceof CliError) throw error;
 			throw new CliError(
 				"Attachment output file could not be created.",
 				1,
@@ -160,6 +192,33 @@ async function openUnique(
 		1,
 		"API_ERROR",
 	);
+}
+
+async function verifyOutputRoot(root: string): Promise<void> {
+	try {
+		const info = await lstat(root);
+		if (!info.isDirectory() || (await realpath(root)) !== root)
+			throw new Error();
+	} catch {
+		throw new CliError(
+			"Attachment output directory is not usable.",
+			1,
+			"API_ERROR",
+		);
+	}
+}
+
+async function verifyOpenedTarget(
+	root: string,
+	path: string,
+	handle: Awaited<ReturnType<typeof open>>,
+): Promise<void> {
+	const parent = await realpath(dirname(path));
+	if (parent !== root) throw new Error();
+	const target = await lstat(path);
+	if (target.isSymbolicLink()) throw new Error();
+	const opened = await handle.stat();
+	if (target.dev !== opened.dev || target.ino !== opened.ino) throw new Error();
 }
 
 function addSuffix(filename: string, index: number): string {

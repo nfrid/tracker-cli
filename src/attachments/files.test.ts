@@ -92,7 +92,7 @@ describe("attachment filename and filesystem safety", () => {
 			const stream = new ReadableStream<Uint8Array>({
 				start(controller) {
 					controller.enqueue(new TextEncoder().encode("partial"));
-					controller.error(new Error("stream"));
+					controller.error(undefined);
 				},
 			});
 			await expect(

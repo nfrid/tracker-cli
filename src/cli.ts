@@ -519,7 +519,7 @@ export async function runCli(
 ): Promise<void> {
 	try {
 		validateOutputOptions(args);
-		validateAttachmentCliArgs(args);
+		if (!isHelpOrVersion(args)) validateAttachmentCliArgs(args);
 		const output = resolveOutputPreferences(args, context);
 		const resolvedContext: CommandContext = { ...context, output };
 		if (

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -45,7 +45,10 @@ describe("official attachment service", () => {
 				return new Response(null, { status: 204 });
 			const body = request.body;
 			expect(body).toBeInstanceOf(FormData);
-			const form = body as FormData;
+			const constructed = new Request(String(input), request);
+			const contentType = constructed.headers.get("content-type") ?? "";
+			expect(contentType).toMatch(/^multipart\/form-data; boundary=/);
+			const form = await constructed.formData();
 			const file = form.get("file");
 			expect(file).toBeInstanceOf(Blob);
 			expect(["report.txt", "attachment"]).toContain(
@@ -86,6 +89,28 @@ describe("official attachment service", () => {
 		} finally {
 			globalThis.fetch = original;
 			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("never retries upload or delete mutations", async () => {
+		const original = globalThis.fetch;
+		try {
+			for (const status of [429, 500]) {
+				let calls = 0;
+				globalThis.fetch = (async () => {
+					calls += 1;
+					return new Response("failure", { status });
+				}) as unknown as typeof fetch;
+				await expect(
+					uploadTemporaryAttachment(new Blob(["x"]), { config }),
+				).rejects.toThrow();
+				expect(calls).toBe(1);
+				calls = 0;
+				await expect(deleteAttachment("I", "7", { config })).rejects.toThrow();
+				expect(calls).toBe(1);
+			}
+		} finally {
+			globalThis.fetch = original;
 		}
 	});
 
@@ -130,6 +155,63 @@ describe("official attachment service", () => {
 		expect(getterCalls).toBe(0);
 		expect(seen[0]).toBe("attachment:");
 		expect(seen[1]).toBe("safe.txt:");
+	});
+
+	test("uses the trusted BunFile basename without adding a query", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "tracker-bunfile-"));
+		try {
+			const path = join(directory, "safe report.txt");
+			await writeFile(path, "bytes");
+			let requestPath = "";
+			let requestQuery: unknown;
+			let multipartName = "";
+			const client = {
+				request: async (
+					request: string,
+					options: RequestInit & { query?: unknown },
+				) => {
+					requestPath = request;
+					requestQuery = options.query;
+					multipartName =
+						((options.body as FormData).get("file") as Blob & { name?: string })
+							.name ?? "";
+					return 1;
+				},
+			};
+			await uploadTemporaryAttachment(Bun.file(path), {
+				client: client as never,
+			});
+			expect(requestPath).toBe("/attachments/");
+			expect(requestQuery).toBeUndefined();
+			expect(multipartName).toBe("safe report.txt");
+		} finally {
+			await rm(directory, { recursive: true, force: true });
+		}
+	});
+
+	test("preserves custom binary headers while forcing Accept", async () => {
+		const directory = await mkdtemp(
+			join(tmpdir(), "tracker-download-headers-"),
+		);
+		try {
+			let headers: Headers | undefined;
+			const client = {
+				request: async (_path: string, options: { headers?: Headers }) => {
+					headers = options.headers;
+					return new Response("bytes");
+				},
+			};
+			await downloadAttachment("I", "7", {
+				client: client as never,
+				filename: "x.txt",
+				dir: directory,
+				headers: { "X-Test": "yes" },
+			});
+			expect(headers?.get("X-Test")).toBe("yes");
+			expect(headers?.get("Accept")).toBe("*/*");
+		} finally {
+			await rm(directory, { recursive: true, force: true });
+		}
 	});
 
 	test("rejects unknown options before resolving configuration", async () => {

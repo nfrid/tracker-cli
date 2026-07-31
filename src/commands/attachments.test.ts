@@ -47,6 +47,34 @@ describe("attachments command safety", () => {
 		).rejects.toThrow("--limit may be supplied only once");
 	});
 
+	test("help and version bypass attachment validation and env loading", async () => {
+		for (const args of [
+			["attachments", "--filename=../bad", "--help"],
+			["attachments", "--dir", "--dir", "x", "--help"],
+			["attachments", "upload", "I", "--file=/missing", "--help"],
+			[
+				"attachments",
+				"upload-temp",
+				"--file=/missing",
+				"--filename=../bad",
+				"--version",
+			],
+		]) {
+			const result = output();
+			let loads = 0;
+			const exit = await main(
+				args,
+				async () => {
+					loads += 1;
+					throw new Error("must not load");
+				},
+				result.context,
+			);
+			expect(exit).toBe(0);
+			expect(loads).toBe(0);
+		}
+	});
+
 	test("upload dry-run stats only, skips env, and omits optional query", async () => {
 		const directory = await mkdtemp(
 			join(tmpdir(), "tracker-attachments-command-"),
