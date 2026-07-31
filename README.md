@@ -47,11 +47,15 @@ tracker-cli create --summary "Investigate alert" --queue BTB --tag triage
 tracker-cli create --summary "Preview issue" --field estimate:=3 --dry-run --json
 tracker-cli update BTB-123 --summary "Updated alert" --tag triage
 tracker-cli update BTB-123 --unset assignee --clear-tags --dry-run
+tracker-cli transitions BTB-123 --json
+tracker-cli status BTB-123 review --resolution fixed
 ```
 
 Success responses have the shape `{ "schemaVersion": 1, "ok": true, "data": ... }`;
 expected failures use `{ "schemaVersion": 1, "ok": false, "error": { "code", "message" } }`.
-Without `--json`, existing issue and attachment output remains unchanged.
+Without `--json`, workflow responses remain serialized JSON; existing issue and
+attachment output remains unchanged. An empty status execution is printed as
+`null`.
 
 ## Configuration
 
@@ -99,6 +103,9 @@ import {
   createIssue,
   buildUpdateRequest,
   updateIssue,
+  listTransitions,
+  setIssueStatus,
+  buildTransitionRequest,
 } from "tracker-cli";
 
 await loadTrackerEnv();
@@ -115,6 +122,11 @@ const updateRequest = buildUpdateRequest("BTB-123", {
   unset: ["assignee"],
 });
 const updated = await updateIssue("BTB-123", { summary: "Updated summary" });
+const available = await listTransitions("BTB-123");
+const statusRequest = buildTransitionRequest("BTB-123", "close", "fixed");
+const transitioned = await setIssueStatus("BTB-123", "closed", {
+  resolution: "fixed",
+});
 ```
 
 `getIssue` returns filtered Tracker JSON. Structured search defaults to

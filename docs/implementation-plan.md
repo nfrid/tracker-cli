@@ -168,6 +168,8 @@ configuration or network access, and live mutation error/timeout handling.
 
 ### Phase 7: Transitions and status
 
+Status: complete.
+
 Add:
 
 ```text
@@ -178,7 +180,10 @@ tracker-cli status BTB-123 closed --resolution fixed
 
 Resolve canonical status aliases through project configuration, validate
 available transitions before execution, and report available resolutions when
-a workflow requires one.
+a workflow requires one. The `transitions` command performs one typed GET;
+`status` performs the validated GET/optional resolutions GET/one POST sequence.
+Official transition-array, legacy-object, and empty execute responses remain
+compatible, while command output normalizes an empty response to `null`.
 
 ### Phase 8: Human-readable output
 

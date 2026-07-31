@@ -6,6 +6,8 @@ import { configCommand } from "./commands/config.ts";
 import { createCommand } from "./commands/create.ts";
 import { issueCommand } from "./commands/issue.ts";
 import { searchCommand } from "./commands/search.ts";
+import { statusCommand } from "./commands/status.ts";
+import { transitionsCommand } from "./commands/transitions.ts";
 import type { CommandContext } from "./commands/types.ts";
 import { updateCommand } from "./commands/update.ts";
 import { CliError } from "./errors.ts";
@@ -204,6 +206,51 @@ Environment:
 				};
 				const args = updateCommandArgs(issueKey, options, globalOptions);
 				await updateCommand.run(args, context);
+			},
+		);
+
+	program
+		.command(`${transitionsCommand.name} <issue-key>`)
+		.description(transitionsCommand.description)
+		.option("--json", "write a versioned JSON envelope")
+		.action(async (issueKey: string, options: { json?: boolean }) => {
+			const json = options.json || program.opts().json === true;
+			await transitionsCommand.run(
+				[issueKey, ...(json ? ["--json"] : [])],
+				context,
+			);
+		});
+
+	program
+		.command(`${statusCommand.name} <issue-key> <target>`)
+		.description(statusCommand.description)
+		.option("--resolution <key>", "resolution key for a closing transition")
+		.option("--status-map <json>", "JSON object of status aliases")
+		.option("--json", "write a versioned JSON envelope")
+		.action(
+			async (
+				issueKey: string,
+				target: string,
+				options: { resolution?: string; statusMap?: string; json?: boolean },
+			) => {
+				const globalOptions = program.opts() as {
+					json?: boolean;
+					statusMap?: string;
+				};
+				const json = options.json || globalOptions.json === true;
+				const statusMap = options.statusMap ?? globalOptions.statusMap;
+				await statusCommand.run(
+					[
+						issueKey,
+						target,
+						...(options.resolution === undefined
+							? []
+							: [`--resolution=${options.resolution}`]),
+						...(statusMap === undefined ? [] : [`--status-map=${statusMap}`]),
+						...(json ? ["--json"] : []),
+					],
+					context,
+				);
 			},
 		);
 
@@ -467,7 +514,7 @@ export async function runCli(
 			(isBareConfigInvocation(args) || !hasCommand(args))
 		) {
 			throw new CliError(
-				"A command is required (issue, attachments, create, update, search, or config operation)",
+				"A command is required (issue, attachments, create, update, transitions, status, search, or config operation)",
 				1,
 				"INVALID_ARGUMENT",
 			);
@@ -500,6 +547,8 @@ const CLI_COMMANDS = new Set([
 	"search",
 	"create",
 	"update",
+	"transitions",
+	"status",
 	"config",
 ]);
 
@@ -525,6 +574,7 @@ const CLI_OPTIONS_WITH_VALUES = new Set([
 	"--tag",
 	"--field",
 	"--unset",
+	"--resolution",
 ]);
 
 function hasCommand(args: string[]): boolean {
@@ -571,9 +621,7 @@ export function formatCliError(error: unknown): string {
 	}
 
 	if (error instanceof TrackerApiError) {
-		const details = error.responseBody ? `\n${error.responseBody}` : "";
-
-		return styles.error(String(redactSecrets(`${error.message}${details}`)));
+		return styles.error(String(redactSecrets(error.message)));
 	}
 
 	if (error instanceof Error) {
