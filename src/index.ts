@@ -55,6 +55,7 @@ export {
 	type SearchFields,
 	type SearchInput,
 	type SearchOptions,
+	type SearchPagination,
 	type SearchSort,
 	type SearchSortDirection,
 	searchIssues,
