@@ -198,6 +198,9 @@ export async function createIssue(
 	input: CreateInput = {},
 	options: CreateOptions = {},
 ): Promise<JsonObject> {
+	if (!isRecord(input)) {
+		throw invalidArgument("Create input must be an object.");
+	}
 	if (!isRecord(options)) {
 		throw invalidArgument("Create options must be an object.");
 	}

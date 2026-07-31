@@ -151,6 +151,28 @@ describe("create issue", () => {
 			expect(calls).toBe(1);
 		}
 	});
+
+	test("rejects invalid runtime input before config or client resolution", async () => {
+		let clientCalls = 0;
+		const client = {
+			createIssue: async () => {
+				clientCalls += 1;
+				return { key: "BTB-should-not-be-used" };
+			},
+		};
+		const invalidInputs: unknown[] = [null, [], 42, "input", Symbol("input")];
+
+		for (const input of invalidInputs) {
+			await expect(
+				createIssue(input as never, { client }),
+			).rejects.toBeInstanceOf(CliError);
+			await expect(
+				createIssue(input as never, { client }),
+			).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+		}
+
+		expect(clientCalls).toBe(0);
+	});
 });
 
 describe("description files", () => {
