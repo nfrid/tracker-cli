@@ -79,6 +79,40 @@ describe("TrackerClient typed endpoints", () => {
 		expect(requests[0]?.headers.get("x-cloud-org-id")).toBe("cloud-org-1");
 	});
 
+	test("scopes default credentials for absolute getRaw URLs", async () => {
+		const requests: Request[] = [];
+		globalThis.fetch = (async (
+			input: string | URL | Request,
+			init: RequestInit | undefined,
+		) => {
+			requests.push(new Request(String(input), init));
+			return new Response(null, { status: 204 });
+		}) as unknown as typeof fetch;
+		const tracker = new TrackerClient(config);
+
+		await tracker.getRaw("https://tracker.example/v2/file");
+		await tracker.getRaw("https://cdn.example/file");
+		await tracker.getRaw(
+			"https://cdn.example/file",
+			{},
+			{
+				Authorization: "Explicit external credential",
+				"X-Cloud-Org-ID": "explicit-org",
+			},
+		);
+
+		expect(requests[0]?.headers.get("authorization")).toBe(
+			"Bearer secret-token",
+		);
+		expect(requests[0]?.headers.get("x-cloud-org-id")).toBe("cloud-org-1");
+		expect(requests[1]?.headers.get("authorization")).toBeNull();
+		expect(requests[1]?.headers.get("x-cloud-org-id")).toBeNull();
+		expect(requests[2]?.headers.get("authorization")).toBe(
+			"Explicit external credential",
+		);
+		expect(requests[2]?.headers.get("x-cloud-org-id")).toBe("explicit-org");
+	});
+
 	test("opts search and count into bounded Retry-After retries", async () => {
 		const attempts = new Map<string, number>();
 		globalThis.fetch = (async (

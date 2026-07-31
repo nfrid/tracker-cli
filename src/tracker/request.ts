@@ -33,12 +33,12 @@ export type TrackerQuery =
 	| URLSearchParams
 	| Record<string, TrackerQueryValue | TrackerQueryValue[]>;
 
-export type TrackerRequestOptions = {
+export type TrackerRequestOptions<T = unknown> = {
 	method?: string;
 	query?: TrackerQuery;
 	body?: unknown;
 	headers?: TrackerHeaders;
-	schema?: z.ZodTypeAny;
+	schema?: z.ZodType<T>;
 	timeoutMs?: number;
 	signal?: AbortSignal;
 	/** Maximum number of retries after the first safe read request. */
@@ -54,7 +54,7 @@ export type TrackerRequestOptions = {
 };
 
 type RequestWithSchema<T> = Omit<
-	TrackerRequestOptions,
+	TrackerRequestOptions<T>,
 	"schema" | "allowEmpty"
 > & {
 	schema: z.ZodType<T>;
@@ -62,7 +62,7 @@ type RequestWithSchema<T> = Omit<
 };
 
 type RequestWithOptionalSchema<T> = Omit<
-	TrackerRequestOptions,
+	TrackerRequestOptions<T>,
 	"schema" | "allowEmpty"
 > & {
 	schema: z.ZodType<T>;
@@ -70,7 +70,7 @@ type RequestWithOptionalSchema<T> = Omit<
 };
 
 type RequestWithoutSchema = Omit<
-	TrackerRequestOptions,
+	TrackerRequestOptions<unknown>,
 	"schema" | "allowEmpty"
 > & {
 	schema?: undefined;
@@ -135,14 +135,19 @@ export function request(
 	path: string,
 	options?: RequestWithoutSchema,
 ): Promise<Response>;
+export function request(
+	config: TrackerConfig,
+	path: string,
+	options: TrackerRequestOptions,
+): Promise<unknown | undefined | Response>;
 export async function request<T>(
 	config: TrackerConfig,
 	path: string,
-	options: TrackerRequestOptions = {},
+	options: TrackerRequestOptions<unknown> = {},
 ): Promise<T | undefined | Response> {
 	const method = (options.method ?? "GET").toUpperCase();
 	const url = buildTrackerUrl(config, path, options.query);
-	const headers = createHeaders(config, options.headers);
+	const headers = createHeaders(config, url, options.headers);
 	const body = createBody(options.body, headers);
 	const controller = new AbortController();
 	const maxRetries = normalizeNonNegativeInteger(
@@ -223,7 +228,7 @@ export async function request<T>(
 				);
 
 				if (retryDelay !== undefined) {
-					void response.body?.cancel();
+					cancelResponseBody(response);
 					await sleep(retryDelay, controller.signal);
 					continue;
 				}
@@ -281,18 +286,25 @@ export async function request<T>(
 
 function createHeaders(
 	config: TrackerConfig,
+	url: URL,
 	extraHeaders: TrackerHeaders | undefined,
 ): Headers {
 	const headers = new Headers({
 		Accept: "application/json",
-		Authorization: `${config.authType === "oauth" ? "OAuth" : "Bearer"} ${config.token}`,
-		...(config.cloudOrgId
-			? { "X-Cloud-Org-ID": config.cloudOrgId }
-			: config.orgId
-				? { "X-Org-ID": config.orgId }
-				: {}),
 	});
 
+	if (isTrackerOrigin(config, url)) {
+		headers.set(
+			"Authorization",
+			`${config.authType === "oauth" ? "OAuth" : "Bearer"} ${config.token}`,
+		);
+
+		if (config.cloudOrgId) {
+			headers.set("X-Cloud-Org-ID", config.cloudOrgId);
+		} else if (config.orgId) {
+			headers.set("X-Org-ID", config.orgId);
+		}
+	}
 	if (extraHeaders) {
 		for (const [key, value] of new Headers(extraHeaders)) {
 			headers.set(key, value);
@@ -300,6 +312,10 @@ function createHeaders(
 	}
 
 	return headers;
+}
+
+function isTrackerOrigin(config: TrackerConfig, url: URL): boolean {
+	return new URL(config.baseUrl).origin === url.origin;
 }
 
 function createBody(body: unknown, headers: Headers): string | undefined {
@@ -525,6 +541,10 @@ function getRetryDelay(
 }
 
 function sleep(milliseconds: number, signal: AbortSignal): Promise<void> {
+	if (signal.aborted) {
+		throw new RequestCancelledError();
+	}
+
 	if (milliseconds <= 0) {
 		if (signal.aborted) {
 			throw new RequestCancelledError();
@@ -549,6 +569,18 @@ function sleep(milliseconds: number, signal: AbortSignal): Promise<void> {
 		}, milliseconds);
 		signal.addEventListener("abort", onAbort, { once: true });
 	});
+}
+
+function cancelResponseBody(response: Response): void {
+	const body = response.body;
+
+	if (body === null) {
+		return;
+	}
+
+	void Promise.resolve()
+		.then(() => body.cancel())
+		.catch(() => undefined);
 }
 
 function createEmptyResponseError(response: Response): TrackerApiError {

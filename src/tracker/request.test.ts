@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { z } from "zod";
 import type { TrackerConfig } from "../config.ts";
-import { request, TrackerApiError } from "./request.ts";
+import {
+	request,
+	TrackerApiError,
+	type TrackerRequestOptions,
+} from "./request.ts";
 
 const config: TrackerConfig = {
 	authType: "oauth",
@@ -45,6 +49,64 @@ describe("Tracker request layer", () => {
 		expect(receivedRequest?.headers.get("x-org-id")).toBe("org-1");
 		expect(receivedRequest?.headers.get("x-test")).toBe("yes");
 		expect(receivedRequest?.body).toBeNull();
+	});
+
+	test("keeps credentials on same-origin absolute URLs only", async () => {
+		const requests: Request[] = [];
+		globalThis.fetch = (async (
+			input: string | URL | Request,
+			init: RequestInit | undefined,
+		) => {
+			requests.push(new Request(String(input), init));
+			return Response.json({ ok: true });
+		}) as unknown as typeof fetch;
+
+		await request(config, "https://tracker.example/v2/absolute", {
+			schema: z.object({ ok: z.boolean() }),
+		});
+		await request(config, "https://other.example/resource", {
+			schema: z.object({ ok: z.boolean() }),
+		});
+		await request(config, "https://other.example/resource", {
+			headers: {
+				Authorization: "Explicit external credential",
+				"X-Cloud-Org-ID": "explicit-org",
+			},
+			schema: z.object({ ok: z.boolean() }),
+		});
+
+		expect(requests[0]?.headers.get("authorization")).toBe(
+			"OAuth secret-token",
+		);
+		expect(requests[0]?.headers.get("x-org-id")).toBe("org-1");
+		expect(requests[1]?.headers.get("authorization")).toBeNull();
+		expect(requests[1]?.headers.get("x-org-id")).toBeNull();
+		expect(requests[2]?.headers.get("authorization")).toBe(
+			"Explicit external credential",
+		);
+		expect(requests[2]?.headers.get("x-cloud-org-id")).toBe("explicit-org");
+	});
+
+	test("accepts a broadly typed exported options variable", async () => {
+		globalThis.fetch = (async () =>
+			Response.json({ id: "issue-1" })) as unknown as typeof fetch;
+		const options: TrackerRequestOptions = {
+			method: "GET",
+			schema: z.object({ id: z.string() }),
+		};
+		const broadResult: unknown | Response | undefined = await request(
+			config,
+			"/issues/BTB-1",
+			options,
+		);
+		const specificResult: { id: string } = await request(
+			config,
+			"/issues/BTB-1",
+			{ schema: z.object({ id: z.string() }) },
+		);
+
+		expect(broadResult).toEqual({ id: "issue-1" });
+		expect(specificResult).toEqual({ id: "issue-1" });
 	});
 
 	test("sends a JSON body for POST and PATCH requests", async () => {
@@ -205,6 +267,66 @@ describe("Tracker request layer", () => {
 
 		expect(result).toEqual({ ok: true });
 		expect(attempts).toBe(2);
+		expect(Date.now() - startedAt).toBeLessThan(100);
+	});
+
+	test("handles a rejected retry-body cancellation", async () => {
+		let attempts = 0;
+		let cancelCalls = 0;
+		globalThis.fetch = (async () => {
+			attempts += 1;
+			if (attempts === 1) {
+				return {
+					ok: false,
+					status: 429,
+					statusText: "Too Many Requests",
+					headers: new Headers({ "Retry-After": "0" }),
+					body: {
+						cancel: () => {
+							cancelCalls += 1;
+							return Promise.reject(new Error("cancel failed"));
+						},
+					},
+				} as unknown as Response;
+			}
+			return Response.json({ ok: true });
+		}) as unknown as typeof fetch;
+
+		const result = await request(config, "/issues", {
+			maxRetries: 1,
+			schema: z.object({ ok: z.boolean() }),
+		});
+		await new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+		expect(result).toEqual({ ok: true });
+		expect(cancelCalls).toBe(1);
+	});
+
+	test("aborts promptly when retry sleep sees a pre-aborted signal", async () => {
+		const controller = new AbortController();
+		globalThis.fetch = (async () =>
+			({
+				ok: false,
+				status: 429,
+				statusText: "Too Many Requests",
+				headers: {
+					get: () => {
+						controller.abort();
+						return "1";
+					},
+				},
+				body: null,
+			}) as unknown as Response) as unknown as typeof fetch;
+
+		const startedAt = Date.now();
+		const error = await requestError(() =>
+			request(config, "/issues", {
+				signal: controller.signal,
+				maxRetryDelayMs: 1_000,
+			}),
+		);
+
+		expect(error.code).toBe("ABORTED");
 		expect(Date.now() - startedAt).toBeLessThan(100);
 	});
 
