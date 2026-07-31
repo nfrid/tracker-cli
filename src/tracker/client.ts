@@ -1,9 +1,7 @@
 import type { z } from "zod";
 import type { TrackerConfig } from "../config.ts";
 import {
-	parseResponse,
 	request,
-	TrackerApiError,
 	type TrackerHeaders,
 	type TrackerRequestOptions,
 } from "./request.ts";
@@ -220,23 +218,26 @@ export class TrackerClient {
 		let totalPages: number | undefined;
 
 		while (totalPages === undefined || page <= totalPages) {
-			const response = await this.getRaw(
-				path,
-				{
+			let responseHeaders: Headers | undefined;
+			const pageItems = await request<T[]>(this.config, path, {
+				...options,
+				method: "GET",
+				query: {
 					page: String(page),
 					perPage: String(perPage),
 				},
-				{},
-				options,
-			);
-			const pageItems = requireResponse(
-				await parseResponse(response, schema, this.config.token),
-				response.status,
-			);
+				onResponse: (response) => {
+					responseHeaders = response.headers;
+				},
+				schema,
+			});
 
 			items.push(...pageItems);
 
-			totalPages ??= readTotalPagesHeader(response.headers, perPage);
+			totalPages ??= readTotalPagesHeader(
+				responseHeaders ?? new Headers(),
+				perPage,
+			);
 
 			if (totalPages === undefined && pageItems.length < perPage) {
 				break;
@@ -247,19 +248,6 @@ export class TrackerClient {
 
 		return items;
 	}
-}
-
-function requireResponse<T>(response: T | undefined, status = 0): T {
-	if (response === undefined) {
-		throw new TrackerApiError(
-			"Yandex Tracker API returned an empty response",
-			status,
-			"",
-			{ code: "INVALID_RESPONSE" },
-		);
-	}
-
-	return response;
 }
 
 function mergeHeaders(

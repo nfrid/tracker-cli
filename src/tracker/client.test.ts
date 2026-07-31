@@ -149,4 +149,38 @@ describe("TrackerClient typed endpoints", () => {
 			tracker.executeTransition("BTB-1", "close"),
 		).resolves.toBeUndefined();
 	});
+
+	test("keeps timeout active while paginated JSON is read", async () => {
+		globalThis.fetch = (() =>
+			Promise.resolve(hangingResponse())) as unknown as typeof fetch;
+		const tracker = new TrackerClient(config);
+
+		await expect(
+			tracker.getIssueComments("BTB-1", { timeoutMs: 5 }),
+		).rejects.toMatchObject({ code: "TIMEOUT" });
+	});
+
+	test("honors external abort while paginated JSON is read", async () => {
+		globalThis.fetch = (() =>
+			Promise.resolve(hangingResponse())) as unknown as typeof fetch;
+		const controller = new AbortController();
+		const tracker = new TrackerClient(config);
+		const pending = tracker.getIssueComments("BTB-1", {
+			signal: controller.signal,
+		});
+
+		controller.abort();
+
+		await expect(pending).rejects.toMatchObject({ code: "ABORTED" });
+	});
 });
+
+function hangingResponse(): Response {
+	return {
+		ok: true,
+		status: 200,
+		statusText: "OK",
+		headers: new Headers(),
+		text: () => new Promise<string>(() => {}),
+	} as unknown as Response;
+}

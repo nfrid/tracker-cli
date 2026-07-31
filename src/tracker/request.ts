@@ -49,6 +49,8 @@ export type TrackerRequestOptions = {
 	retrySafeRead?: boolean;
 	/** Permit an empty successful response when a schema is supplied. */
 	allowEmpty?: boolean;
+	/** Observe the final successful response before its body is parsed. */
+	onResponse?: (response: Response) => void;
 };
 
 type RequestWithSchema<T> = Omit<
@@ -231,6 +233,8 @@ export async function request<T>(
 					controller.signal,
 				);
 			}
+
+			options.onResponse?.(response);
 
 			if (options.schema === undefined) {
 				return response;
