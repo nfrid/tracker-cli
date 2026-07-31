@@ -105,6 +105,24 @@ export async function runCli(
 	},
 ): Promise<void> {
 	try {
+		if (
+			isJsonMode(args) &&
+			!args.some(
+				(arg) =>
+					arg === "issue" ||
+					arg === "attachments" ||
+					arg === "--help" ||
+					arg === "-h" ||
+					arg === "--version" ||
+					arg === "-v",
+			)
+		) {
+			throw new CliError(
+				"A command is required (issue or attachments)",
+				1,
+				"INVALID_ARGUMENT",
+			);
+		}
 		await createProgram(context).parseAsync(args, { from: "user" });
 	} catch (error) {
 		if (
