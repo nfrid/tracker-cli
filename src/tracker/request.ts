@@ -33,6 +33,31 @@ export type TrackerQuery =
 	| URLSearchParams
 	| Record<string, TrackerQueryValue | TrackerQueryValue[]>;
 
+/** Runtime guard matching the public TrackerHeaders type without coercion. */
+export function isValidTrackerHeaders(value: unknown): value is TrackerHeaders {
+	try {
+		if (value instanceof Headers) return true;
+		if (Array.isArray(value)) {
+			for (const [index, pair] of value.entries()) {
+				if (
+					!Object.hasOwn(value, index) ||
+					!Array.isArray(pair) ||
+					pair.length !== 2 ||
+					typeof pair[0] !== "string" ||
+					typeof pair[1] !== "string"
+				) {
+					return false;
+				}
+			}
+			return true;
+		}
+		if (!isPlainHeadersRecord(value)) return false;
+		return Object.values(value).every((item) => typeof item === "string");
+	} catch {
+		return false;
+	}
+}
+
 export type TrackerRequestOptions<T = unknown> = {
 	method?: string;
 	query?: TrackerQuery;
@@ -282,6 +307,12 @@ export async function request<T>(
 		}
 		options.signal?.removeEventListener("abort", abortFromExternalSignal);
 	}
+}
+
+function isPlainHeadersRecord(value: unknown): value is Record<string, string> {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const prototype = Object.getPrototypeOf(value);
+	return prototype === Object.prototype || prototype === null;
 }
 
 function createHeaders(
