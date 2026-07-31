@@ -147,8 +147,9 @@ async function openUnique(
 			"API_ERROR",
 		);
 	}
+	const rootIdentity = await captureRootIdentity(root);
 	for (let index = 0; index < 10_000; index += 1) {
-		await verifyOutputRoot(root);
+		await verifyOutputRoot(root, rootIdentity);
 		const candidate = index === 0 ? filename : addSuffix(filename, index);
 		const path = resolve(join(root, candidate));
 		const containment = relative(root, path);
@@ -166,7 +167,7 @@ async function openUnique(
 		try {
 			const handle = await open(path, "wx");
 			try {
-				await verifyOpenedTarget(root, path, handle);
+				await verifyOpenedTarget(root, path, handle, rootIdentity);
 				return { path, handle };
 			} catch {
 				await handle.close().catch(() => undefined);
@@ -194,10 +195,34 @@ async function openUnique(
 	);
 }
 
-async function verifyOutputRoot(root: string): Promise<void> {
+type FileIdentity = { dev: string; ino: string };
+
+async function captureRootIdentity(root: string): Promise<FileIdentity> {
 	try {
 		const info = await lstat(root);
 		if (!info.isDirectory() || (await realpath(root)) !== root)
+			throw new Error();
+		return identityOf(info);
+	} catch {
+		throw new CliError(
+			"Attachment output directory is not usable.",
+			1,
+			"API_ERROR",
+		);
+	}
+}
+
+async function verifyOutputRoot(
+	root: string,
+	expected: FileIdentity,
+): Promise<void> {
+	try {
+		const info = await lstat(root);
+		if (
+			!info.isDirectory() ||
+			(await realpath(root)) !== root ||
+			!sameIdentity(identityOf(info), expected)
+		)
 			throw new Error();
 	} catch {
 		throw new CliError(
@@ -212,13 +237,22 @@ async function verifyOpenedTarget(
 	root: string,
 	path: string,
 	handle: Awaited<ReturnType<typeof open>>,
+	expectedRoot: FileIdentity,
 ): Promise<void> {
+	await verifyOutputRoot(root, expectedRoot);
 	const parent = await realpath(dirname(path));
 	if (parent !== root) throw new Error();
 	const target = await lstat(path);
 	if (target.isSymbolicLink()) throw new Error();
 	const opened = await handle.stat();
-	if (target.dev !== opened.dev || target.ino !== opened.ino) throw new Error();
+	if (!sameIdentity(identityOf(target), identityOf(opened))) throw new Error();
+}
+
+function identityOf(value: { dev: unknown; ino: unknown }): FileIdentity {
+	return { dev: String(value.dev), ino: String(value.ino) };
+}
+function sameIdentity(left: FileIdentity, right: FileIdentity): boolean {
+	return left.dev === right.dev && left.ino === right.ino;
 }
 
 function addSuffix(filename: string, index: number): string {
