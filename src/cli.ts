@@ -576,7 +576,21 @@ export async function runCli(
 			validateSprintsCliArgs(args);
 		}
 		const output = resolveOutputPreferences(args, context);
-		const resolvedContext: CommandContext = { ...context, output };
+		const resolvedContext: CommandContext = {
+			stdout: context.stdout,
+			stderr: context.stderr,
+			output,
+		};
+		const configDescriptor = Object.getOwnPropertyDescriptor(context, "config");
+		if (configDescriptor !== undefined) {
+			if (!("value" in configDescriptor))
+				throw new CliError(
+					"Command context configuration is invalid.",
+					1,
+					"INVALID_ARGUMENT",
+				);
+			resolvedContext.config = configDescriptor.value;
+		}
 		if (
 			isJsonMode(args) &&
 			!isHelpOrVersion(args) &&

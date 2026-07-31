@@ -1,7 +1,8 @@
 import { getTrackerConfig, type TrackerConfig } from "../config.ts";
 import { CliError } from "../errors.ts";
+import { TrackerApiError } from "../tracker/client.ts";
 import {
-	isValidTrackerHeaders,
+	type TrackerHeaders,
 	type TrackerRequestOptions,
 	request as trackerRequest,
 } from "../tracker/request.ts";
@@ -11,7 +12,6 @@ import {
 	buildGetSprintRequest,
 	buildListBoardSprintsRequest,
 	buildReplaceIssueSprintsRequest,
-	normalizeBoardIdentifier,
 	normalizeSprintLimit,
 	readDataProperty,
 	rejectUnknownKeys,
@@ -90,7 +90,7 @@ export async function listBoardSprints(
 	);
 	const built = buildListBoardSprintsRequest(boardId);
 	const client = resolveClient(normalized);
-	const result = await client.request<Sprint[]>(built.path, {
+	const result = await requestSafely(client, built.path, {
 		...requestControls(normalized),
 		method: built.method,
 		version: "v3",
@@ -109,7 +109,7 @@ export async function getSprint(
 	const normalized = assertServiceOptions(options, "Get sprint options");
 	const built = buildGetSprintRequest(sprintId);
 	const client = resolveClient(normalized);
-	const result = await client.request<Sprint>(built.path, {
+	const result = await requestSafely(client, built.path, {
 		...requestControls(normalized),
 		method: built.method,
 		version: "v3",
@@ -130,7 +130,7 @@ export async function replaceIssueSprints(
 	);
 	const built = buildReplaceIssueSprintsRequest(issue, sprintIds);
 	const client = resolveClient(normalized);
-	const result = await client.request<IssueSprintsResponse>(built.path, {
+	const result = await requestSafely(client, built.path, {
 		...requestControls(normalized),
 		method: built.method,
 		version: "v3",
@@ -151,7 +151,7 @@ export async function clearIssueSprints(
 	);
 	const built = buildClearIssueSprintsRequest(issue);
 	const client = resolveClient(normalized);
-	const result = await client.request<IssueSprintsResponse>(built.path, {
+	const result = await requestSafely(client, built.path, {
 		...requestControls(normalized),
 		method: built.method,
 		version: "v3",
@@ -160,6 +160,25 @@ export async function clearIssueSprints(
 		schema: issueSprintsResponseSchema,
 	});
 	return requireIssue(result);
+}
+
+async function requestSafely<T>(
+	client: SprintsRequestClient,
+	path: string,
+	options: TrackerRequestOptions<T>,
+): Promise<T | undefined | Response> {
+	try {
+		return await client.request<T>(path, options);
+	} catch (error) {
+		if (
+			error instanceof TrackerApiError &&
+			(error.code === "INVALID_RESPONSE" || error.code === "PARSE_ERROR")
+		)
+			throw invalidResponse();
+		if (error instanceof Error && error.name === "ZodError")
+			throw invalidResponse();
+		throw error;
+	}
 }
 
 function resolveClient(options: Record<string, unknown>): SprintsRequestClient {
@@ -231,31 +250,13 @@ function readClientProperty(
 function requestControls(
 	options: Record<string, unknown>,
 ): SprintRequestControls {
-	const request = nestedControls(options, "request");
-	const controls = nestedControls(options, "controls");
 	const result = Object.create(null) as SprintRequestControls;
 	for (const key of REQUEST_CONTROL_KEYS) {
-		const direct = readDataProperty(options, key);
-		const fromControls = readDataProperty(controls, key);
-		const fromRequest = readDataProperty(request, key);
-		const value = direct.present
-			? direct.value
-			: fromControls.present && fromControls.value !== undefined
-				? fromControls.value
-				: fromRequest.value;
-		if (value !== undefined) (result as Record<string, unknown>)[key] = value;
+		const item = readDataProperty(options, key);
+		if (item.present && item.value !== undefined)
+			(result as Record<string, unknown>)[key] = item.value;
 	}
 	return result;
-}
-
-function nestedControls(
-	options: Record<string, unknown>,
-	name: "request" | "controls",
-): Record<string, unknown> {
-	const value = readDataProperty(options, name);
-	return value.present && value.value !== undefined
-		? (value.value as Record<string, unknown>)
-		: Object.create(null);
 }
 
 function readRetryCount(options: Record<string, unknown>): number {
@@ -280,88 +281,252 @@ function assertServiceOptions(
 		allowLimit ? [...SERVICE_OPTION_KEYS, "limit"] : SERVICE_OPTION_KEYS,
 		label,
 	);
-	for (const name of ["request", "controls"] as const) {
-		const nested = readDataProperty(value, name);
-		if (nested.present && nested.value !== undefined) {
-			assertPlainDataRecord(nested.value, `${label}.${name}`);
-			rejectUnknownKeys(nested.value, REQUEST_CONTROL_KEYS, `${label}.${name}`);
-			validateControls(nested.value, `${label}.${name}`);
-		}
+	const direct = snapshotControlRecord(value, label, allowLimit, false);
+	const request = snapshotNestedControls(value, "request", label);
+	const controls = snapshotNestedControls(value, "controls", label);
+	const normalized = Object.create(null) as Record<string, unknown>;
+	for (const key of REQUEST_CONTROL_KEYS) {
+		const fromDirect = readDataProperty(direct, key);
+		const fromControls = readDataProperty(controls, key);
+		const fromRequest = readDataProperty(request, key);
+		const chosen =
+			fromDirect.present && fromDirect.value !== undefined
+				? fromDirect.value
+				: fromControls.present && fromControls.value !== undefined
+					? fromControls.value
+					: fromRequest.value;
+		if (chosen !== undefined) normalized[key] = chosen;
 	}
 	const config = readDataProperty(value, "config");
-	if (config.present && config.value !== undefined)
+	if (config.present && config.value !== undefined) {
 		validateConfig(config.value, `${label}.config`);
-	validateControls(value, label);
+		normalized.config = config.value;
+	}
 	const client = readDataProperty(value, "client");
-	if (client.present && client.value !== undefined)
+	if (client.present && client.value !== undefined) {
 		normalizeInjectedClient(client.value);
+		normalized.client = client.value;
+	}
 	if (allowLimit) {
 		const limit = readDataProperty(value, "limit");
-		if (limit.present && limit.value !== undefined)
+		if (limit.present && limit.value !== undefined) {
 			normalizeSprintLimit(limit.value);
+			normalized.limit = limit.value;
+		}
 	}
-	return value;
+	return normalized;
 }
 
-function validateControls(value: Record<string, unknown>, label: string): void {
+function snapshotNestedControls(
+	value: Record<string, unknown>,
+	name: "request" | "controls",
+	label: string,
+): Record<string, unknown> {
+	const nested = readDataProperty(value, name);
+	if (!nested.present || nested.value === undefined)
+		return Object.create(null) as Record<string, unknown>;
+	return snapshotControlRecord(nested.value, `${label}.${name}`);
+}
+
+function snapshotControlRecord(
+	value: unknown,
+	label: string,
+	allowLimit = false,
+	strict = true,
+): Record<string, unknown> {
+	assertPlainDataRecord(value, label);
+	if (strict)
+		rejectUnknownKeys(
+			value,
+			allowLimit ? [...REQUEST_CONTROL_KEYS, "limit"] : REQUEST_CONTROL_KEYS,
+			label,
+		);
+	const result = Object.create(null) as Record<string, unknown>;
 	for (const key of REQUEST_CONTROL_KEYS) {
 		const item = readDataProperty(value, key);
-		if (!item.present || item.value === undefined) continue;
-		if (key === "headers") validateHeaders(item.value, `${label}.${key}`);
-		if (key === "signal" && !isAbortSignal(item.value))
-			throw invalidArgument(`${label}.signal must be an AbortSignal.`);
-		if (
-			key === "timeoutMs" ||
-			key === "maxRetryDelayMs" ||
-			key === "maxRetries"
-		) {
-			if (!Number.isSafeInteger(item.value) || (item.value as number) < 0)
-				throw invalidArgument(
-					`${label}.${key} must be a non-negative integer.`,
-				);
+		if (!item.present) continue;
+		if (key === "headers" && item.value !== undefined)
+			result[key] = snapshotHeaders(item.value, `${label}.${key}`);
+		else {
+			validateControl(key, item.value, label);
+			result[key] = item.value;
 		}
 	}
+	return result;
 }
 
-function validateHeaders(value: unknown, label: string): void {
-	if (value instanceof Headers) {
-		for (const [name] of value) rejectAuthHeader(name, label);
-		if (!isValidTrackerHeaders(value))
-			throw invalidArgument(`${label} is invalid.`);
-		return;
-	}
-	if (Array.isArray(value)) {
-		if (Object.getPrototypeOf(value) !== Array.prototype)
-			throw invalidArgument(`${label} must be a normal array.`);
-		assertHeaderArrayData(value, label);
-		for (let index = 0; index < value.length; index += 1) {
-			const pair = Object.getOwnPropertyDescriptor(value, String(index))?.value;
-			if (!Array.isArray(pair) || pair.length !== 2)
-				throw invalidArgument(`${label} must contain string pairs.`);
-			assertHeaderArrayData(pair, `${label} entry`);
-			if (typeof pair[0] !== "string" || typeof pair[1] !== "string")
-				throw invalidArgument(`${label} must contain string pairs.`);
-			rejectAuthHeader(pair[0], label);
-		}
-		if (!isValidTrackerHeaders(value))
-			throw invalidArgument(`${label} is invalid.`);
-		return;
-	}
-	assertPlainDataRecord(value, label);
-	for (const key of Reflect.ownKeys(value)) {
-		if (typeof key !== "string" || key === "toJSON")
-			throw invalidArgument(`${label} contains an invalid key.`);
-		const item = readDataProperty(value, key);
-		if (typeof item.value !== "string")
-			throw invalidArgument(`${label} values must be strings.`);
-		rejectAuthHeader(key, label);
-	}
-	if (!isValidTrackerHeaders(value))
-		throw invalidArgument(`${label} is invalid.`);
-}
-
-function rejectAuthHeader(name: string, label: string): void {
+function validateControl(key: string, value: unknown, label: string): void {
+	if (key === "signal" && value !== undefined && !isAbortSignal(value))
+		throw invalidArgument(`${label}.signal must be an AbortSignal.`);
 	if (
+		(key === "timeoutMs" ||
+			key === "maxRetryDelayMs" ||
+			key === "maxRetries") &&
+		value !== undefined &&
+		(!Number.isSafeInteger(value) || (value as number) < 0)
+	)
+		throw invalidArgument(`${label}.${key} must be a non-negative integer.`);
+}
+
+function snapshotHeaders(value: unknown, label: string): TrackerHeaders {
+	try {
+		if (value instanceof Headers) {
+			const result: Array<[string, string]> = [];
+			Headers.prototype.forEach.call(
+				value,
+				(headerValue: string, name: string) => {
+					rejectAuthHeader(name, label);
+					assertSafeHeaderString(name, label);
+					assertSafeHeaderString(headerValue, label);
+					result.push([name, headerValue]);
+				},
+			);
+			return makeHeaders(result, label);
+		}
+		if (Array.isArray(value)) {
+			if (Object.getPrototypeOf(value) !== Array.prototype)
+				throw invalidArgument(`${label} must be a normal array.`);
+			const captured = captureHeaderArray(value, label);
+			return makeHeaders(captured, label);
+		}
+		if (value === null || typeof value !== "object")
+			throw invalidArgument(`${label} is invalid.`);
+		const prototype = Object.getPrototypeOf(value);
+		if (prototype !== Object.prototype && prototype !== null)
+			throw invalidArgument(`${label} must be a plain object.`);
+		const result: Array<[string, string]> = [];
+		const keys = Reflect.ownKeys(value);
+		for (const key of keys) {
+			if (typeof key !== "string" || key === "toJSON")
+				throw invalidArgument(`${label} contains an invalid key.`);
+			const descriptor = Object.getOwnPropertyDescriptor(value, key);
+			if (descriptor === undefined || !("value" in descriptor))
+				throw invalidArgument(`${label} must contain data properties.`);
+			rejectAuthHeader(key, label);
+			assertSafeHeaderString(key, label);
+			assertSafeHeaderString(descriptor.value, label);
+			result.push([key, descriptor.value]);
+		}
+		return makeHeaders(result, label);
+	} catch (error) {
+		if (error instanceof CliError) throw error;
+		throw invalidArgument(`${label} is invalid.`);
+	}
+}
+
+function captureHeaderArray(
+	value: unknown[],
+	label: string,
+): Array<[string, string]> {
+	const keys = Reflect.ownKeys(value);
+	const descriptors = new Map<PropertyKey, PropertyDescriptor>();
+	for (const key of keys) {
+		const descriptor = Object.getOwnPropertyDescriptor(value, key);
+		if (descriptor === undefined) throw invalidArgument(`${label} is invalid.`);
+		descriptors.set(key, descriptor);
+	}
+	const lengthDescriptor = descriptors.get("length");
+	if (
+		lengthDescriptor === undefined ||
+		!("value" in lengthDescriptor) ||
+		!Number.isSafeInteger(lengthDescriptor.value) ||
+		(lengthDescriptor.value as number) < 0
+	)
+		throw invalidArgument(`${label} has an invalid length.`);
+	const length = lengthDescriptor.value as number;
+	for (const key of keys) {
+		if (
+			typeof key !== "string" ||
+			(key !== "length" &&
+				(!/^\d+$/.test(key) ||
+					String(Number(key)) !== key ||
+					Number(key) >= length))
+		)
+			throw invalidArgument(`${label} contains an invalid property.`);
+	}
+	const result: Array<[string, string]> = [];
+	for (let index = 0; index < length; index += 1) {
+		const descriptor = descriptors.get(String(index));
+		if (descriptor === undefined || !("value" in descriptor))
+			throw invalidArgument(`${label} must be dense.`);
+		const pair = descriptor.value;
+		if (!Array.isArray(pair) || Object.getPrototypeOf(pair) !== Array.prototype)
+			throw invalidArgument(`${label} must contain string pairs.`);
+		const pairKeys = Reflect.ownKeys(pair);
+		const pairDescriptors = new Map<PropertyKey, PropertyDescriptor>();
+		for (const key of pairKeys) {
+			const item = Object.getOwnPropertyDescriptor(pair, key);
+			if (item === undefined) throw invalidArgument(`${label} is invalid.`);
+			pairDescriptors.set(key, item);
+		}
+		const pairLength = pairDescriptors.get("length");
+		if (
+			pairLength === undefined ||
+			!("value" in pairLength) ||
+			pairLength.value !== 2 ||
+			pairKeys.some(
+				(key) =>
+					typeof key !== "string" ||
+					(key !== "length" && key !== "0" && key !== "1"),
+			)
+		)
+			throw invalidArgument(`${label} must contain string pairs.`);
+		const first = pairDescriptors.get("0");
+		const second = pairDescriptors.get("1");
+		if (
+			first === undefined ||
+			second === undefined ||
+			!("value" in first) ||
+			!("value" in second)
+		)
+			throw invalidArgument(`${label} must contain string pairs.`);
+		const name = first.value;
+		const headerValue = second.value;
+		rejectAuthHeader(name, label);
+		assertSafeHeaderString(name, label);
+		assertSafeHeaderString(headerValue, label);
+		result.push([name, headerValue]);
+	}
+	return result;
+}
+
+function makeHeaders(
+	value: Array<[string, string]>,
+	label: string,
+): Array<[string, string]> {
+	try {
+		new Headers(value);
+		return value.map(([name, headerValue]) => [name, headerValue]);
+	} catch {
+		throw invalidArgument(`${label} is invalid.`);
+	}
+}
+
+function assertSafeHeaderString(
+	value: unknown,
+	label: string,
+): asserts value is string {
+	if (typeof value !== "string") throw invalidArgument(`${label} is invalid.`);
+	for (let index = 0; index < value.length; index += 1) {
+		const code = value.charCodeAt(index);
+		if (code <= 0x1f || (code >= 0x7f && code <= 0x9f))
+			throw invalidArgument(`${label} is invalid.`);
+		if (code >= 0xd800 && code <= 0xdbff) {
+			const next = value.charCodeAt(index + 1);
+			if (next >= 0xdc00 && next <= 0xdfff) index += 1;
+			else throw invalidArgument(`${label} is invalid.`);
+		} else if (code >= 0xdc00 && code <= 0xdfff) {
+			throw invalidArgument(`${label} is invalid.`);
+		}
+	}
+}
+
+function rejectAuthHeader(
+	name: unknown,
+	label: string,
+): asserts name is string {
+	if (
+		typeof name !== "string" ||
 		[
 			"authorization",
 			"proxy-authorization",
@@ -372,85 +537,91 @@ function rejectAuthHeader(name: string, label: string): void {
 		throw invalidArgument(`${label} contains an authentication header.`);
 }
 
-function assertHeaderArrayData(value: unknown[], label: string): void {
-	for (const key of Reflect.ownKeys(value)) {
-		const descriptor = Object.getOwnPropertyDescriptor(value, key);
-		if (
-			typeof key !== "string" ||
-			(key !== "length" && !/^\d+$/.test(key)) ||
-			descriptor?.get !== undefined ||
-			descriptor?.set !== undefined
-		)
-			throw invalidArgument(`${label} must contain only data properties.`);
-	}
-	for (let index = 0; index < value.length; index += 1) {
-		if (!Object.hasOwn(value, index))
-			throw invalidArgument(`${label} must be dense.`);
-	}
-}
-
 function validateConfig(
 	value: unknown,
 	label: string,
 ): asserts value is TrackerConfig {
-	assertPlainDataRecord(value, label);
-	const allowed = new Set([
-		"baseUrl",
-		"token",
-		"authType",
-		"orgId",
-		"cloudOrgId",
-		"queue",
-		"boardId",
-		"statusMap",
-	]);
-	for (const key of Reflect.ownKeys(value)) {
-		if (typeof key !== "string" || !allowed.has(key))
-			throw invalidArgument(`${label} contains unsupported properties.`);
-	}
-	const baseUrl = readDataProperty(value, "baseUrl");
-	const token = readDataProperty(value, "token");
-	const authType = readDataProperty(value, "authType");
-	const orgId = readDataProperty(value, "orgId");
-	const cloudOrgId = readDataProperty(value, "cloudOrgId");
-	if (!baseUrl.present || !isSafeBaseUrl(baseUrl.value))
-		throw invalidArgument(`${label} base URL is invalid.`);
-	if (!token.present || !isSafeConfigString(token.value, false))
-		throw invalidArgument(`${label} token is invalid.`);
-	if (
-		!authType.present ||
-		(authType.value !== "oauth" && authType.value !== "iam")
-	)
-		throw invalidArgument(`${label} auth type is invalid.`);
-	if (
-		(!orgId.present || orgId.value === undefined) &&
-		(!cloudOrgId.present || cloudOrgId.value === undefined)
-	)
-		throw invalidArgument(`${label} organization ID is required.`);
-	for (const [name, item] of [
-		["orgId", orgId],
-		["cloudOrgId", cloudOrgId],
-	] as const) {
-		if (
-			item.present &&
-			item.value !== undefined &&
-			!isSafeConfigString(item.value)
-		)
-			throw invalidArgument(`${label} ${name} is invalid.`);
-	}
-	const board = readDataProperty(value, "boardId");
-	if (board.present && board.value !== undefined)
-		normalizeBoardIdentifier(board.value);
-	const status = readDataProperty(value, "statusMap");
-	if (status.present && status.value !== undefined) {
-		assertPlainDataRecord(status.value, `${label}.statusMap`);
-		for (const key of Reflect.ownKeys(status.value)) {
-			if (typeof key !== "string" || !isSafeConfigString(key))
-				throw invalidArgument(`${label} status map is invalid.`);
-			const item = readDataProperty(status.value, key);
-			if (!item.present || !isSafeConfigString(item.value))
-				throw invalidArgument(`${label} status map is invalid.`);
+	try {
+		if (value === null || typeof value !== "object" || Array.isArray(value))
+			throw invalidArgument(`${label} is invalid.`);
+		const prototype = Object.getPrototypeOf(value);
+		if (prototype !== Object.prototype && prototype !== null)
+			throw invalidArgument(`${label} is invalid.`);
+		const keys = Reflect.ownKeys(value);
+		const allowed = new Set([
+			"baseUrl",
+			"token",
+			"authType",
+			"orgId",
+			"cloudOrgId",
+			"queue",
+			"boardId",
+			"statusMap",
+		]);
+		const descriptors = new Map<PropertyKey, PropertyDescriptor>();
+		for (const key of keys) {
+			if (typeof key !== "string" || !allowed.has(key))
+				throw invalidArgument(`${label} contains unsupported properties.`);
+			const descriptor = Object.getOwnPropertyDescriptor(value, key);
+			if (descriptor === undefined || !("value" in descriptor))
+				throw invalidArgument(`${label} must contain data properties.`);
+			descriptors.set(key, descriptor);
 		}
+		const required = (key: string): unknown => descriptors.get(key)?.value;
+		const baseUrl = required("baseUrl");
+		const token = required("token");
+		const authType = required("authType");
+		if (!isSafeBaseUrl(baseUrl) || (baseUrl as string).trim() !== baseUrl)
+			throw invalidArgument(`${label} base URL is invalid.`);
+		if (!isSafeConfigString(token, false))
+			throw invalidArgument(`${label} token is invalid.`);
+		if (authType !== "oauth" && authType !== "iam")
+			throw invalidArgument(`${label} auth type is invalid.`);
+		const orgId = required("orgId");
+		const cloudOrgId = required("cloudOrgId");
+		if (orgId === undefined && cloudOrgId === undefined)
+			throw invalidArgument(`${label} organization ID is required.`);
+		for (const [name, item] of [
+			["orgId", orgId],
+			["cloudOrgId", cloudOrgId],
+		] as const) {
+			if (item !== undefined && !isSafeConfigString(item))
+				throw invalidArgument(`${label} ${name} is invalid.`);
+		}
+		const queue = required("queue");
+		if (queue !== undefined && !isSafeConfigString(queue))
+			throw invalidArgument(`${label} queue is invalid.`);
+		const board = required("boardId");
+		if (
+			board !== undefined &&
+			(!Number.isSafeInteger(board) || (board as number) <= 0)
+		)
+			throw invalidArgument(`${label} board ID is invalid.`);
+		const status = required("statusMap");
+		if (status !== undefined) validateStatusMap(status, label);
+	} catch (error) {
+		if (error instanceof CliError) throw error;
+		throw invalidArgument(`${label} is invalid.`);
+	}
+}
+
+function validateStatusMap(value: unknown, label: string): void {
+	if (value === null || typeof value !== "object" || Array.isArray(value))
+		throw invalidArgument(`${label} status map is invalid.`);
+	const prototype = Object.getPrototypeOf(value);
+	if (prototype !== Object.prototype && prototype !== null)
+		throw invalidArgument(`${label} status map is invalid.`);
+	const keys = Reflect.ownKeys(value);
+	for (const key of keys) {
+		if (typeof key !== "string" || !isSafeConfigString(key))
+			throw invalidArgument(`${label} status map is invalid.`);
+		const descriptor = Object.getOwnPropertyDescriptor(value, key);
+		if (
+			descriptor === undefined ||
+			!("value" in descriptor) ||
+			!isSafeConfigString(descriptor.value)
+		)
+			throw invalidArgument(`${label} status map is invalid.`);
 	}
 }
 
@@ -507,80 +678,186 @@ function getOptionValue(
 }
 
 function requireSprints(value: unknown): Sprint[] {
-	assertSafeResponseData(value);
-	const parsed = sprintsResponseSchema.safeParse(value);
-	if (!parsed.success) throw invalidResponse();
-	return parsed.data;
-}
-function requireSprint(value: unknown): Sprint {
-	assertSafeResponseData(value);
-	const parsed = sprintResponseSchema.safeParse(value);
-	if (!parsed.success) throw invalidResponse();
-	return parsed.data;
-}
-function requireIssue(value: unknown): IssueSprintsResponse {
-	assertSafeResponseData(value);
-	const parsed = issueSprintsResponseSchema.safeParse(value);
-	if (!parsed.success) throw invalidResponse();
-	return parsed.data;
-}
-
-function assertSafeResponseData(
-	value: unknown,
-	active = new WeakSet<object>(),
-): void {
-	if (value === null || typeof value === "string" || typeof value === "boolean")
-		return;
-	if (typeof value === "number") {
-		if (Number.isFinite(value)) return;
+	try {
+		const safe = cloneSafeJson(value);
+		const parsed = sprintsResponseSchema.parse(safe);
+		if (!Array.isArray(parsed)) throw invalidResponse();
+		if (parsed.length > MAX_SPRINTS_LIMIT) throw invalidResponse();
+		for (const sprint of parsed) validateSprintResponse(sprint);
+		return parsed;
+	} catch {
 		throw invalidResponse();
 	}
-	if (typeof value !== "object") throw invalidResponse();
-	if (active.has(value)) throw invalidResponse();
+}
+function requireSprint(value: unknown): Sprint {
+	try {
+		const parsed = sprintResponseSchema.parse(cloneSafeJson(value));
+		validateSprintResponse(parsed);
+		return parsed;
+	} catch {
+		throw invalidResponse();
+	}
+}
+function requireIssue(value: unknown): IssueSprintsResponse {
+	try {
+		const safe = cloneSafeJson(value);
+		if (!isPlainSafeRecord(safe)) throw invalidResponse();
+		validateIssueResponse(safe);
+		return issueSprintsResponseSchema.parse(safe);
+	} catch {
+		throw invalidResponse();
+	}
+}
+
+function validateSprintResponse(value: Sprint): void {
+	validateResponseIdentifier(value.id);
+}
+
+function validateIssueResponse(value: Record<string, unknown>): void {
+	const hasId = Object.hasOwn(value, "id");
+	const hasKey = Object.hasOwn(value, "key");
+	if (!hasId && !hasKey) throw invalidResponse();
+	if (hasId) validateResponseIdentifier(value.id);
+	if (hasKey) {
+		if (typeof value.key !== "string") throw invalidResponse();
+		validateOpaqueResponseString(value.key);
+	}
+	if (Object.hasOwn(value, "sprint")) {
+		if (!Array.isArray(value.sprint)) throw invalidResponse();
+		for (const reference of value.sprint) {
+			if (!isPlainSafeRecord(reference) || !Object.hasOwn(reference, "id"))
+				throw invalidResponse();
+			validateResponseIdentifier(reference.id);
+		}
+	}
+}
+
+function validateResponseIdentifier(value: unknown): void {
+	if (typeof value === "number") {
+		if (!Number.isSafeInteger(value) || value < 0) throw invalidResponse();
+		return;
+	}
+	if (typeof value === "string") {
+		validateOpaqueResponseString(value);
+		return;
+	}
+	throw invalidResponse();
+}
+
+function validateOpaqueResponseString(value: string): void {
+	if (value.trim() === "" || value === "." || value === "..")
+		throw invalidResponse();
+	for (let index = 0; index < value.length; index += 1) {
+		const code = value.charCodeAt(index);
+		if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) throw invalidResponse();
+		if (code >= 0xd800 && code <= 0xdbff) {
+			const next = value.charCodeAt(index + 1);
+			if (next >= 0xdc00 && next <= 0xdfff) index += 1;
+			else throw invalidResponse();
+		} else if (code >= 0xdc00 && code <= 0xdfff) {
+			throw invalidResponse();
+		}
+	}
+}
+
+function cloneSafeJson(
+	value: unknown,
+	active = new WeakSet<object>(),
+): unknown {
+	if (value === null || typeof value === "boolean") return value;
+	if (typeof value === "string") {
+		assertSafeResponseString(value);
+		return value;
+	}
+	if (typeof value === "number") {
+		if (!Number.isFinite(value)) throw invalidResponse();
+		return value;
+	}
+	if (typeof value !== "object" || active.has(value)) throw invalidResponse();
 	active.add(value);
 	try {
 		if (Array.isArray(value)) {
 			if (Object.getPrototypeOf(value) !== Array.prototype)
 				throw invalidResponse();
-			for (const key of Reflect.ownKeys(value)) {
-				const descriptor = Object.getOwnPropertyDescriptor(value, key);
-				if (
-					typeof key !== "string" ||
-					(key !== "length" && !/^\d+$/.test(key)) ||
-					key === "toJSON" ||
-					descriptor?.get !== undefined ||
-					descriptor?.set !== undefined
-				)
-					throw invalidResponse();
-			}
-			for (let index = 0; index < value.length; index += 1) {
-				const descriptor = Object.getOwnPropertyDescriptor(
-					value,
-					String(index),
-				);
-				if (!descriptor || !("value" in descriptor)) throw invalidResponse();
-				assertSafeResponseData(descriptor.value, active);
-			}
-		} else {
-			const prototype = Object.getPrototypeOf(value);
-			if (prototype !== Object.prototype && prototype !== null)
+			const keys = Reflect.ownKeys(value);
+			const descriptors = captureDescriptors(value, keys);
+			const lengthDescriptor = descriptors.get("length");
+			if (
+				lengthDescriptor === undefined ||
+				!("value" in lengthDescriptor) ||
+				!Number.isSafeInteger(lengthDescriptor.value) ||
+				(lengthDescriptor.value as number) < 0
+			)
 				throw invalidResponse();
-			for (const key of Reflect.ownKeys(value)) {
-				const descriptor = Object.getOwnPropertyDescriptor(value, key);
+			const length = lengthDescriptor.value as number;
+			for (const key of keys) {
 				if (
 					typeof key !== "string" ||
-					key === "toJSON" ||
-					descriptor?.get !== undefined ||
-					descriptor?.set !== undefined ||
-					!descriptor ||
-					!("value" in descriptor)
+					(key !== "length" &&
+						(!/^\d+$/.test(key) ||
+							String(Number(key)) !== key ||
+							Number(key) >= length))
 				)
 					throw invalidResponse();
-				assertSafeResponseData(descriptor.value, active);
 			}
+			const result: unknown[] = [];
+			for (let index = 0; index < length; index += 1) {
+				const descriptor = descriptors.get(String(index));
+				if (descriptor === undefined || !("value" in descriptor))
+					throw invalidResponse();
+				result.push(cloneSafeJson(descriptor.value, active));
+			}
+			return result;
 		}
+		const prototype = Object.getPrototypeOf(value);
+		if (prototype !== Object.prototype && prototype !== null)
+			throw invalidResponse();
+		const keys = Reflect.ownKeys(value);
+		const descriptors = captureDescriptors(value, keys);
+		const result = Object.create(null) as Record<string, unknown>;
+		for (const key of keys) {
+			if (typeof key !== "string" || key === "toJSON") throw invalidResponse();
+			const descriptor = descriptors.get(key);
+			if (descriptor === undefined || !("value" in descriptor))
+				throw invalidResponse();
+			result[key] = cloneSafeJson(descriptor.value, active);
+		}
+		return result;
 	} finally {
 		active.delete(value);
+	}
+}
+
+function captureDescriptors(
+	value: object,
+	keys: readonly PropertyKey[],
+): Map<PropertyKey, PropertyDescriptor> {
+	const descriptors = new Map<PropertyKey, PropertyDescriptor>();
+	for (const key of keys) {
+		const descriptor = Object.getOwnPropertyDescriptor(value, key);
+		if (descriptor === undefined) throw invalidResponse();
+		descriptors.set(key, descriptor);
+	}
+	return descriptors;
+}
+
+function isPlainSafeRecord(value: unknown): value is Record<string, unknown> {
+	if (value === null || typeof value !== "object" || Array.isArray(value))
+		return false;
+	const prototype = Object.getPrototypeOf(value);
+	return prototype === Object.prototype || prototype === null;
+}
+
+function assertSafeResponseString(value: string): void {
+	for (let index = 0; index < value.length; index += 1) {
+		const code = value.charCodeAt(index);
+		if (code >= 0xd800 && code <= 0xdbff) {
+			const next = value.charCodeAt(index + 1);
+			if (next >= 0xdc00 && next <= 0xdfff) index += 1;
+			else throw invalidResponse();
+		} else if (code >= 0xdc00 && code <= 0xdfff) {
+			throw invalidResponse();
+		}
 	}
 }
 

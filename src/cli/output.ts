@@ -143,7 +143,7 @@ function serialize(value: unknown): string {
 }
 
 export function writeJsonSuccess(context: CommandContext, data: unknown): void {
-	const redacted = redactSecrets(data, context.config?.env);
+	const redacted = redactSecrets(data, contextEnvironment(context));
 	const envelope: JsonSuccessEnvelope = {
 		schemaVersion: JSON_SCHEMA_VERSION,
 		ok: true,
@@ -187,7 +187,7 @@ export function writeCommandOutput(
 	data: unknown,
 	json: boolean,
 ): void {
-	const safeData = redactSecrets(data, context.config?.env);
+	const safeData = redactSecrets(data, contextEnvironment(context));
 	if (json) {
 		const envelope: JsonSuccessEnvelope = {
 			schemaVersion: JSON_SCHEMA_VERSION,
@@ -209,6 +209,22 @@ export function writeCommandOutput(
 				: formatTable(safeData, { color });
 	context.stdout.write(document);
 }
+function contextEnvironment(context: CommandContext): Environment | undefined {
+	try {
+		const configDescriptor = Object.getOwnPropertyDescriptor(context, "config");
+		if (configDescriptor === undefined || !("value" in configDescriptor))
+			return undefined;
+		const config = configDescriptor.value;
+		if (config === null || typeof config !== "object") return undefined;
+		const envDescriptor = Object.getOwnPropertyDescriptor(config, "env");
+		if (envDescriptor === undefined || !("value" in envDescriptor))
+			return undefined;
+		return envDescriptor.value as Environment | undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 export function writeJsonError(
 	context: CommandContext,
 	error: JsonErrorEnvelope["error"],
@@ -220,7 +236,7 @@ export function writeJsonError(
 			code: error.code,
 			message: redactString(
 				error.message,
-				configuredSecretVariants(context.config?.env),
+				configuredSecretVariants(contextEnvironment(context)),
 			),
 		},
 	};

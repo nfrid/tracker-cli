@@ -36,4 +36,19 @@ describe("sprint request builders", () => {
 			expect(() => buildReplaceIssueSprintsRequest("I", ids)).toThrow();
 		expect(() => buildClearIssueSprintsRequest(".")).toThrow();
 	});
+
+	test("captures a proxied ID array once and cannot be changed into clear", () => {
+		let lengthDescriptors = 0;
+		const ids = new Proxy(["3"], {
+			ownKeys: (target) => Reflect.ownKeys(target),
+			getOwnPropertyDescriptor: (target, key) => {
+				if (key === "length") lengthDescriptors += 1;
+				if (lengthDescriptors > 1) throw new Error("length changed");
+				return Object.getOwnPropertyDescriptor(target, key);
+			},
+		});
+		expect(buildReplaceIssueSprintsRequest("I", ids as never).body).toEqual({
+			sprint: [{ id: "3" }],
+		});
+	});
 });

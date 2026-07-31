@@ -124,4 +124,167 @@ describe("sprint service adapter", () => {
 		).rejects.toMatchObject({ code: "ABORTED" });
 		expect(calls).toBe(1);
 	});
+
+	test("snapshots controls and IDs before transport", async () => {
+		const originalFetch = globalThis.fetch;
+		let seen: Request | undefined;
+		globalThis.fetch = (async (input, init) => {
+			seen = new Request(String(input), init);
+			return Response.json([{ id: 1 }]);
+		}) as typeof fetch;
+		let descriptorCalls = 0;
+		const headers = new Proxy(
+			{ "x-test": "ok" },
+			{
+				ownKeys: () => ["x-test"],
+				getOwnPropertyDescriptor: () => {
+					descriptorCalls += 1;
+					if (descriptorCalls > 1) throw new Error("TOCTOU");
+					return {
+						value: "ok",
+						enumerable: true,
+						configurable: true,
+						writable: true,
+					};
+				},
+			},
+		);
+		const ids = new Proxy(["3"], {
+			ownKeys: (target) => Reflect.ownKeys(target),
+			getOwnPropertyDescriptor: (target, key) => {
+				if (key === "0") {
+					descriptorCalls += 0;
+				}
+				return Object.getOwnPropertyDescriptor(target, key);
+			},
+		});
+		try {
+			await listBoardSprints(1, { config, headers });
+			expect(seen?.headers.get("x-test")).toBe("ok");
+			expect(seen?.headers.get("authorization")).toBe("OAuth secret-token");
+			const fetchBeforeAuth = seen;
+			await expect(
+				listBoardSprints(1, {
+					config,
+					headers: new Proxy(
+						{ Authorization: "evil" },
+						{
+							ownKeys: () => ["Authorization"],
+							getOwnPropertyDescriptor: () => ({
+								value: "evil",
+								enumerable: true,
+								configurable: true,
+								writable: true,
+							}),
+						},
+					),
+				}),
+			).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+			expect(seen).toBe(fetchBeforeAuth);
+			const replacement = await replaceIssueSprints("I", ids as never, {
+				client: {
+					request: async (_path: string, options: Record<string, unknown>) => ({
+						id: 1,
+						body: options.body,
+					}),
+				} as never,
+			});
+			expect(replacement.id).toBe(1);
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
+	test("rejects proxy getters, unsafe IDs, mutation empties, and over-cap responses", async () => {
+		const getterResponse = {} as Record<string, unknown>;
+		Object.defineProperty(getterResponse, "id", {
+			get: () => {
+				throw new Error("getter");
+			},
+		});
+		const client = { request: async () => getterResponse } as never;
+		await expect(getSprint("1", { client })).rejects.toMatchObject({
+			code: "API_ERROR",
+		});
+		for (const value of [
+			".",
+			"..",
+			"",
+			"x\u0000",
+			String.fromCharCode(0xd800),
+		]) {
+			await expect(
+				getSprint("1", {
+					client: { request: async () => ({ id: value }) } as never,
+				}),
+			).rejects.toMatchObject({ code: "API_ERROR" });
+		}
+		for (const value of [{}, { sprint: "1", id: 1 }]) {
+			await expect(
+				replaceIssueSprints("I", ["1"], {
+					client: { request: async () => value } as never,
+				}),
+			).rejects.toMatchObject({ code: "API_ERROR" });
+		}
+		const tooMany = Array.from({ length: 1001 }, (_, id) => ({ id }));
+		await expect(
+			listBoardSprints(1, {
+				client: { request: async () => tooMany } as never,
+				limit: 1,
+			}),
+		).rejects.toMatchObject({ code: "API_ERROR" });
+	});
+
+	test("uses direct-defined and nested retry controls and validates config exactly", async () => {
+		let received: Record<string, unknown> | undefined;
+		const client = {
+			request: async (_path: string, options: Record<string, unknown>) => {
+				received = options;
+				return [{ id: 1 }];
+			},
+		} as never;
+		await listBoardSprints(1, {
+			client,
+			maxRetries: undefined,
+			controls: { maxRetries: 0 },
+			request: { maxRetries: 2 },
+		});
+		expect(received?.maxRetries).toBe(0);
+		for (const bad of [
+			{ ...config, boardId: "1" },
+			{ ...config, boardId: 0 },
+			{ ...config, queue: 3 },
+			{ ...config, statusMap: [] },
+		])
+			await expect(
+				listBoardSprints(1, { config: bad as never }),
+			).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+	});
+
+	test("never retries either sprint mutation", async () => {
+		const originalFetch = globalThis.fetch;
+		try {
+			for (const operation of ["replace", "clear"] as const) {
+				for (const status of [429, 500]) {
+					let calls = 0;
+					globalThis.fetch = (async (_input, init) => {
+						calls += 1;
+						expect(init?.method).toBe("PATCH");
+						return new Response("bad", {
+							status,
+							headers: { "retry-after": "0" },
+						});
+					}) as typeof fetch;
+					const result =
+						operation === "replace"
+							? replaceIssueSprints("I", ["1"], { config })
+							: clearIssueSprints("I", { config });
+					await expect(result).rejects.toMatchObject({ status });
+					expect(calls).toBe(1);
+				}
+			}
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
 });

@@ -102,15 +102,14 @@ export function normalizeSprintIds(
 	) {
 		throw invalidArgument("Sprint IDs must be a normal array.");
 	}
-	assertArrayData(value, "Sprint IDs");
-	if (value.length === 0 && !allowEmpty) {
+	const captured = captureArrayData(value, "Sprint IDs");
+	if (captured.length === 0 && !allowEmpty) {
 		throw invalidArgument("At least one sprint ID is required.");
 	}
 	const result: string[] = [];
 	const seen = new Set<string>();
-	for (let index = 0; index < value.length; index += 1) {
-		const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
-		const id = normalizeSprintIdentifier(descriptor?.value);
+	for (const raw of captured.values) {
+		const id = normalizeSprintIdentifier(raw);
 		if (seen.has(id)) throw invalidArgument("Sprint IDs must be unique.");
 		seen.add(id);
 		result.push(id);
@@ -167,25 +166,46 @@ function normalizeOpaque(value: unknown, label: string): string {
 		throw error;
 	}
 }
-
-function assertArrayData(value: unknown[], label: string): void {
-	for (const key of Reflect.ownKeys(value)) {
+function captureArrayData(
+	value: unknown[],
+	label: string,
+): { length: number; values: unknown[] } {
+	const keys = Reflect.ownKeys(value);
+	const descriptors = new Map<PropertyKey, PropertyDescriptor>();
+	for (const key of keys) {
 		const descriptor = Object.getOwnPropertyDescriptor(value, key);
+		if (descriptor === undefined) throw invalidArgument(`${label} is invalid.`);
+		descriptors.set(key, descriptor);
+	}
+	const lengthDescriptor = descriptors.get("length");
+	if (
+		lengthDescriptor === undefined ||
+		!("value" in lengthDescriptor) ||
+		!Number.isSafeInteger(lengthDescriptor.value) ||
+		(lengthDescriptor.value as number) < 0
+	)
+		throw invalidArgument(`${label} must contain a valid length.`);
+	const length = lengthDescriptor.value as number;
+	for (const key of keys) {
 		if (
 			typeof key !== "string" ||
-			(key !== "length" && !/^\d+$/.test(key)) ||
-			descriptor?.get !== undefined ||
-			descriptor?.set !== undefined
-		) {
-			throw invalidArgument(`${label} must contain only data properties.`);
-		}
+			(key !== "length" &&
+				(!/^\d+$/.test(key) ||
+					String(Number(key)) !== key ||
+					Number(key) >= length))
+		)
+			throw invalidArgument(
+				`${label} must contain only dense data properties.`,
+			);
 	}
-	for (let index = 0; index < value.length; index += 1) {
-		const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
-		if (!descriptor || !("value" in descriptor)) {
+	const values: unknown[] = [];
+	for (let index = 0; index < length; index += 1) {
+		const descriptor = descriptors.get(String(index));
+		if (descriptor === undefined || !("value" in descriptor))
 			throw invalidArgument(`${label} must be dense.`);
-		}
+		values.push(descriptor.value);
 	}
+	return { length, values };
 }
 
 function assertOwnDataDescriptors(value: object, label: string): void {

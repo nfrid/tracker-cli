@@ -1,7 +1,13 @@
 import type { Command as CommanderCommand } from "commander";
 import { writeCommandOutput } from "../cli/output.ts";
 import { addResourceOutputOptions } from "../cli/register.ts";
-import { resolveTrackerConfig, validateTrackerConfig } from "../config.ts";
+import {
+	type Environment,
+	resolveTrackerConfig,
+	type TrackerCliConfig,
+	type TrackerConfig,
+	validateTrackerConfig,
+} from "../config.ts";
 import { CliError } from "../errors.ts";
 import {
 	buildClearIssueSprintsRequest,
@@ -347,16 +353,16 @@ export function parseSprintsClearArgs(args: string[]): ParsedSprintsClear {
 
 async function runList(args: string[], context: CommandContext): Promise<void> {
 	const parsed = parseSprintsListArgs(args);
-	const config = loadConfig(context, parsed.boardId);
-	if (config.boardId === undefined) {
+	const loaded = loadConfig(context, parsed.boardId);
+	if (loaded.boardId === undefined) {
 		throw new CliError(
 			"A board ID is required for sprint listing.",
 			1,
 			"CONFIG_ERROR",
 		);
 	}
-	const result = await listBoardSprints(config.boardId, {
-		config,
+	const result = await listBoardSprints(loaded.boardId, {
+		config: loaded.config,
 		limit: parsed.limit,
 	});
 	writeCommandOutput(context, result, parsed.json);
@@ -365,7 +371,7 @@ async function runList(args: string[], context: CommandContext): Promise<void> {
 async function runGet(args: string[], context: CommandContext): Promise<void> {
 	const parsed = parseSprintsGetArgs(args);
 	const result = await getSprint(parsed.sprintId, {
-		config: loadConfig(context),
+		config: loadConfig(context).config,
 	});
 	writeCommandOutput(context, result, parsed.json);
 }
@@ -381,7 +387,7 @@ async function runReplace(
 		return;
 	}
 	const result = await replaceIssueSprints(parsed.issue, parsed.sprintIds, {
-		config: loadConfig(context),
+		config: loadConfig(context).config,
 	});
 	writeCommandOutput(context, result, parsed.json);
 }
@@ -397,26 +403,153 @@ async function runClear(
 		return;
 	}
 	const result = await clearIssueSprints(parsed.issue, {
-		config: loadConfig(context),
+		config: loadConfig(context).config,
 	});
 	writeCommandOutput(context, result, parsed.json);
 }
 
-function loadConfig(context: CommandContext, boardOverride?: string) {
-	const baseCli = context.config?.cli;
-	const cli =
-		baseCli === undefined
-			? undefined
-			: {
-					...baseCli,
-					...(boardOverride === undefined ? {} : { boardId: undefined }),
-				};
-	const resolved = resolveTrackerConfig({ ...context.config, cli });
-	const effective =
-		boardOverride === undefined
-			? resolved.config
-			: { ...resolved.config, boardId: boardOverride };
-	return validateTrackerConfig(effective as never);
+type LoadedSprintsConfig = {
+	config: TrackerConfig;
+	boardId?: string | number;
+};
+
+type ContextConfigSnapshot = {
+	cwd?: string;
+	env?: Environment;
+	cli?: TrackerCliConfig;
+};
+
+function loadConfig(
+	context: CommandContext,
+	boardOverride?: string,
+): LoadedSprintsConfig {
+	const snapshot = snapshotContextConfig(context);
+	const contextBoard = snapshot.cli?.boardId;
+	const selectedBoard =
+		boardOverride !== undefined
+			? boardOverride
+			: contextBoard === undefined
+				? undefined
+				: normalizeBoardIdentifier(contextBoard);
+	const cli = Object.create(null) as TrackerCliConfig;
+	if (snapshot.cli !== undefined) {
+		if (snapshot.cli.queue !== undefined) cli.queue = snapshot.cli.queue;
+		if (snapshot.cli.statusMap !== undefined)
+			cli.statusMap = snapshot.cli.statusMap;
+	}
+	const resolved = resolveTrackerConfig({
+		cwd: snapshot.cwd,
+		env: snapshot.env,
+		cli,
+	});
+	const config = validateTrackerConfig(resolved.config);
+	return {
+		config,
+		boardId: selectedBoard ?? config.boardId,
+	};
+}
+
+function snapshotContextConfig(context: CommandContext): ContextConfigSnapshot {
+	try {
+		const contextDescriptor = Object.getOwnPropertyDescriptor(
+			context,
+			"config",
+		);
+		if (contextDescriptor === undefined) return {};
+		if (!("value" in contextDescriptor)) throw invalidContextConfig();
+		if (contextDescriptor.value === undefined) return {};
+		const config = snapshotPlainData(
+			contextDescriptor.value,
+			"Command context config",
+		) as Record<string, unknown>;
+		const allowed = new Set(["cwd", "env", "cli"]);
+		for (const key of Reflect.ownKeys(config)) {
+			if (typeof key !== "string" || !allowed.has(key))
+				throw invalidContextConfig();
+		}
+		const cwd = config.cwd;
+		if (cwd !== undefined && typeof cwd !== "string")
+			throw invalidContextConfig();
+		const env = config.env;
+		if (env !== undefined) {
+			if (!isPlainRecord(env)) throw invalidContextConfig();
+			for (const [key, value] of Object.entries(env)) {
+				if (value !== undefined && typeof value !== "string")
+					throw invalidContextConfig();
+				void key;
+			}
+		}
+		const cli = config.cli;
+		if (cli !== undefined) {
+			if (!isPlainRecord(cli)) throw invalidContextConfig();
+			for (const key of Reflect.ownKeys(cli)) {
+				if (
+					typeof key !== "string" ||
+					!["queue", "boardId", "statusMap"].includes(key)
+				)
+					throw invalidContextConfig();
+			}
+		}
+		return {
+			...(cwd === undefined ? {} : { cwd }),
+			...(env === undefined ? {} : { env: env as Environment }),
+			...(cli === undefined ? {} : { cli: cli as TrackerCliConfig }),
+		};
+	} catch (error) {
+		if (error instanceof CliError) throw error;
+		throw invalidContextConfig();
+	}
+}
+
+function snapshotPlainData(value: unknown, label: string): unknown {
+	const active = new WeakSet<object>();
+	function clone(input: unknown): unknown {
+		if (
+			input === undefined ||
+			typeof input === "string" ||
+			typeof input === "number" ||
+			typeof input === "boolean"
+		)
+			return input;
+		if (input === null || typeof input !== "object" || Array.isArray(input))
+			throw invalidContextConfig();
+		if (active.has(input)) throw invalidContextConfig();
+		active.add(input);
+		try {
+			const prototype = Object.getPrototypeOf(input);
+			if (prototype !== Object.prototype && prototype !== null)
+				throw invalidContextConfig();
+			const result = Object.create(null) as Record<string, unknown>;
+			const keys = Reflect.ownKeys(input);
+			for (const key of keys) {
+				if (typeof key !== "string") throw invalidContextConfig();
+				const descriptor = Object.getOwnPropertyDescriptor(input, key);
+				if (descriptor === undefined || !("value" in descriptor))
+					throw invalidContextConfig();
+				result[key] = clone(descriptor.value);
+			}
+			return result;
+		} finally {
+			active.delete(input);
+		}
+	}
+	void label;
+	return clone(value);
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+	if (value === null || typeof value !== "object" || Array.isArray(value))
+		return false;
+	const prototype = Object.getPrototypeOf(value);
+	return prototype === Object.prototype || prototype === null;
+}
+
+function invalidContextConfig(): CliError {
+	return new CliError(
+		"Command context configuration is invalid.",
+		1,
+		"INVALID_ARGUMENT",
+	);
 }
 
 function optionFromAncestors(command: CommanderCommand, name: string): unknown {
