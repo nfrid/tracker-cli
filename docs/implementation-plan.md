@@ -217,11 +217,14 @@ public API behavior.
 
 ### Phase 10: Comments CRUD
 
-Status: planned.
+Status: complete.
 
-Add paginated comment list plus add, edit, and confirmed delete commands. Support
-text files, markup type, follower notification, and attachment IDs. Preserve the
-existing `issue --fields comments` and merge-request comment behavior.
+Add paginated v3 comment list plus add, edit, and confirmed delete commands.
+Support exact text files, markup type, follower notification, and attachment
+IDs. Preserve the existing `issue --fields comments` and merge-request comment
+behavior. Mutations are never retried and destructive deletes require explicit
+confirmation; dry-runs build the exact request without configuration or network
+access.
 
 ### Phase 11: Attachments API
 

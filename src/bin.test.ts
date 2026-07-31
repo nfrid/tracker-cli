@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type CliRunner, main } from "./bin.ts";
+import { type CliRunner, isCommentsMutationDryRun, main } from "./bin.ts";
 import type { CommandContext } from "./commands/types.ts";
 
 type CliProcessResult = {
@@ -11,6 +11,40 @@ type CliProcessResult = {
 const binPath = new URL("./bin.ts", import.meta.url).pathname;
 
 describe("bin JSON and human error routing", () => {
+	test("recognizes only genuine comments mutation dry-runs", async () => {
+		expect(
+			isCommentsMutationDryRun([
+				"comments",
+				"add",
+				"I",
+				"--text",
+				"x",
+				"--dry-run",
+			]),
+		).toBe(true);
+		expect(
+			isCommentsMutationDryRun(["comments", "add", "I", "--text", "--dry-run"]),
+		).toBe(false);
+		let loadCalls = 0;
+		const runner: CliRunner = async () => {};
+		await runMain(
+			["comments", "add", "I", "--text", "x", "--dry-run"],
+			async () => {
+				loadCalls += 1;
+			},
+			runner,
+		);
+		expect(loadCalls).toBe(0);
+		await runMain(
+			["comments", "add", "I", "--text", "--dry-run"],
+			async () => {
+				loadCalls += 1;
+			},
+			runner,
+		);
+		expect(loadCalls).toBe(1);
+	});
+
 	test("loads env only for actual update dry-runs", async () => {
 		let loadCalls = 0;
 		let runnerCalls = 0;

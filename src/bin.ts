@@ -37,7 +37,13 @@ export async function main(
 		return getCliExitCode(error);
 	}
 	try {
-		if (!isHelpOrVersion(args) && !isUpdateDryRun(args)) await loadEnv();
+		if (
+			!isHelpOrVersion(args) &&
+			!isUpdateDryRun(args) &&
+			!isCommentsMutationDryRun(args)
+		) {
+			await loadEnv();
+		}
 	} catch (error) {
 		const configError = new CliError(
 			"Tracker configuration is invalid",
@@ -65,6 +71,75 @@ export async function main(
 
 export function isUpdateDryRun(args: string[]): boolean {
 	return getCliCommand(args) === "update" && args.includes("--dry-run");
+}
+
+/** Skip .env loading only for a genuine comments mutation dry-run flag. */
+export function isCommentsMutationDryRun(args: string[]): boolean {
+	if (getCliCommand(args) !== "comments") return false;
+	const positional = getPositionalAfterOptions(args);
+	const operation = positional[1];
+	if (operation !== "add" && operation !== "edit" && operation !== "delete") {
+		return false;
+	}
+	const valueOptions = new Set([
+		"--format",
+		"--queue",
+		"--board-id",
+		"--status-map",
+		"--limit",
+		"--expand",
+		"--id",
+		"--text",
+		"--text-file",
+		"--markup-type",
+		"--attachment-id",
+	]);
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === undefined) continue;
+		if (valueOptions.has(arg)) {
+			const value = args[index + 1];
+			if (value === "--dry-run") return false;
+			index += 1;
+			continue;
+		}
+		if (
+			arg.startsWith("--") &&
+			valueOptions.has(arg.slice(0, arg.indexOf("=")))
+		) {
+			continue;
+		}
+		if (arg === "--dry-run") return true;
+	}
+	return false;
+}
+
+function getPositionalAfterOptions(args: string[]): string[] {
+	const positional: string[] = [];
+	const valueOptions = new Set([
+		"--format",
+		"--queue",
+		"--board-id",
+		"--status-map",
+		"--limit",
+		"--expand",
+		"--id",
+		"--text",
+		"--text-file",
+		"--markup-type",
+		"--attachment-id",
+	]);
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === undefined) continue;
+		if (valueOptions.has(arg)) {
+			index += 1;
+			continue;
+		}
+		if (arg.startsWith("--")) continue;
+		positional.push(arg);
+	}
+	return positional;
 }
 
 function cliErrorOptions(

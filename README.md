@@ -47,6 +47,10 @@ tracker-cli create --summary "Investigate alert" --queue BTB --tag triage
 tracker-cli create --summary "Preview issue" --field estimate:=3 --dry-run --json
 tracker-cli update BTB-123 --summary "Updated alert" --tag triage
 tracker-cli update BTB-123 --unset assignee --clear-tags --dry-run
+tracker-cli comments list BTB-123 --limit 20 --expand html
+tracker-cli comments add BTB-123 --text "Progress update" --notify-followers
+tracker-cli comments edit BTB-123 42 --text-file ./comment.txt --dry-run --json
+tracker-cli comments delete BTB-123 42 --confirm
 tracker-cli transitions BTB-123 --json
 tracker-cli status BTB-123 review --resolution fixed
 tracker-cli --format table search --queue BTB --limit 20
@@ -110,6 +114,10 @@ import {
   listTransitions,
   setIssueStatus,
   buildTransitionRequest,
+  listComments,
+  addComment,
+  editComment,
+  deleteComment,
 } from "tracker-cli";
 
 await loadTrackerEnv();
@@ -131,6 +139,10 @@ const statusRequest = buildTransitionRequest("BTB-123", "close", "fixed");
 const transitioned = await setIssueStatus("BTB-123", "closed", {
   resolution: "fixed",
 });
+const comments = await listComments("BTB-123", { limit: 50, expand: "html" });
+const added = await addComment("BTB-123", { text: "Progress update" });
+const edited = await editComment("42", { text: "Corrected update" });
+await deleteComment("42");
 ```
 
 `getIssue` returns filtered Tracker JSON. Structured search defaults to
@@ -143,7 +155,9 @@ that need to consume the same contract in-process. The transport foundation
 exports `buildTrackerUrl` with explicit `v2`/`v3` selection, raw `FormData` and
 `Blob` request support, opaque identifier encoding, and callback-driven cursor
 and `Link` pagination primitives. Pagination callbacks receive only validated
-same-origin Tracker links.
+same-origin Tracker links. Comments use the official v3 API; `addComment` and
+`editComment` accept text plus optional markup and attachment IDs, while
+`deleteComment` returns `null` for the documented 204 response.
 
 ## Implementation roadmap
 
