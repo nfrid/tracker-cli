@@ -68,4 +68,14 @@ describe("public API", () => {
 		expect(typeof listTransitions).toBe("function");
 		expect(typeof setIssueStatus).toBe("function");
 	});
+
+	test("exports the Phase 9 transport foundation", () => {
+		expect(typeof api.buildTrackerUrl).toBe("function");
+		expect(typeof api.normalizeOpaqueIdentifier).toBe("function");
+		expect(typeof api.encodeOpaqueIdentifier).toBe("function");
+		expect(typeof api.paginateCursor).toBe("function");
+		expect(typeof api.paginateLinks).toBe("function");
+		expect(typeof api.parseNextLink).toBe("function");
+		expect(typeof api.registerResourceCommand).toBe("function");
+	});
 });

@@ -139,7 +139,11 @@ issues. `formatIssue` applies the CLI's human-oriented shaping. `downloadIssueAt
 CLI bin remains available for direct and agent workflows.
 
 The output helpers and stable JSON error codes are also exported for callers
-that need to consume the same contract in-process.
+that need to consume the same contract in-process. The transport foundation
+exports `buildTrackerUrl` with explicit `v2`/`v3` selection, raw `FormData` and
+`Blob` request support, opaque identifier encoding, and callback-driven cursor
+and `Link` pagination primitives. Pagination callbacks receive only validated
+same-origin Tracker links.
 
 ## Implementation roadmap
 
