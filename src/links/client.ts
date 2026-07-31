@@ -24,7 +24,7 @@ import type {
 	AddIssueLinkOptions,
 	DeleteIssueLinkOptions,
 	IssueLinkRequestControls,
-	LinksRequestClient,
+	IssueLinksRequestClient,
 	ListIssueLinksOptions,
 } from "./types.ts";
 import { DEFAULT_ISSUE_LINKS_LIMIT } from "./types.ts";
@@ -40,7 +40,6 @@ const SHARED_SERVICE_OPTION_KEYS = [
 	"client",
 	"request",
 	"controls",
-	"baseUrl",
 ] as const;
 const REQUEST_CONTROL_KEYS = [
 	"headers",
@@ -51,7 +50,7 @@ const REQUEST_CONTROL_KEYS = [
 ] as const;
 
 /** Adapter that keeps issue links out of the legacy TrackerClient surface. */
-export class TrackerIssueLinksClient implements LinksRequestClient {
+export class TrackerIssueLinksClient implements IssueLinksRequestClient {
 	readonly baseUrl: string;
 
 	constructor(private readonly config: TrackerConfig) {
@@ -74,8 +73,6 @@ export function createIssueLinksClient(
 ): TrackerIssueLinksClient {
 	return new TrackerIssueLinksClient(config);
 }
-export const createLinksClient = createIssueLinksClient;
-export const TrackerLinksClient = TrackerIssueLinksClient;
 
 export async function listIssueLinks(
 	issue: string,
@@ -144,7 +141,9 @@ export async function deleteIssueLink(
 	return null;
 }
 
-function resolveClient(options: Record<string, unknown>): LinksRequestClient {
+function resolveClient(
+	options: Record<string, unknown>,
+): IssueLinksRequestClient {
 	const injected = readDataProperty(options, "client");
 	if (injected.present && injected.value !== undefined) {
 		return normalizeInjectedClient(injected.value);
@@ -158,7 +157,7 @@ function resolveClient(options: Record<string, unknown>): LinksRequestClient {
 	return createIssueLinksClient(config);
 }
 
-function normalizeInjectedClient(value: unknown): LinksRequestClient {
+function normalizeInjectedClient(value: unknown): IssueLinksRequestClient {
 	if (
 		value === null ||
 		(typeof value !== "object" && typeof value !== "function")
@@ -182,7 +181,7 @@ function normalizeInjectedClient(value: unknown): LinksRequestClient {
 			request: Function.prototype.bind.call(
 				request.value,
 				value,
-			) as LinksRequestClient["request"],
+			) as IssueLinksRequestClient["request"],
 			...(baseUrl.value === undefined
 				? {}
 				: { baseUrl: baseUrl.value as string }),
@@ -271,13 +270,6 @@ function assertServiceOptions(
 	const config = readDataProperty(value, "config");
 	if (config.present && config.value !== undefined)
 		validateConfig(config.value, `${label}.config`);
-	const baseUrl = readDataProperty(value, "baseUrl");
-	if (
-		baseUrl.present &&
-		baseUrl.value !== undefined &&
-		!isSafeBaseUrl(baseUrl.value)
-	)
-		throw invalidArgument(`${label}.baseUrl is invalid.`);
 	validateControls(value, label);
 	const client = readDataProperty(value, "client");
 	if (client.present && client.value !== undefined)
@@ -357,7 +349,7 @@ function assertArrayData(value: unknown[], label: string): void {
 		const descriptor = Object.getOwnPropertyDescriptor(value, key);
 		if (
 			typeof key !== "string" ||
-			(key !== "length" && !/^\\d+$/.test(key)) ||
+			(key !== "length" && !/^\d+$/.test(key)) ||
 			descriptor?.get !== undefined ||
 			descriptor?.set !== undefined
 		)

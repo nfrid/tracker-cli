@@ -19,19 +19,15 @@ export const ISSUE_LINK_RELATIONSHIPS = [
 ] as const;
 
 export type IssueLinkRelationship = (typeof ISSUE_LINK_RELATIONSHIPS)[number];
-export type LinkRelationship = IssueLinkRelationship;
 
 export const DEFAULT_ISSUE_LINKS_LIMIT = 100;
 export const MAX_ISSUE_LINKS_LIMIT = 1_000;
-export const DEFAULT_LINKS_LIMIT = DEFAULT_ISSUE_LINKS_LIMIT;
-export const MAX_LINKS_LIMIT = MAX_ISSUE_LINKS_LIMIT;
 
 /** The official v3 add-link body; `issue` is the linked issue identifier. */
 export type AddIssueLinkInput = {
 	relationship: IssueLinkRelationship;
 	issue: string;
 };
-export type AddLinkInput = AddIssueLinkInput;
 
 export type BuiltListIssueLinksRequest = {
 	method: "GET";
@@ -47,17 +43,14 @@ export type BuiltDeleteIssueLinkRequest = {
 	path: `/issues/${string}/links/${string}`;
 };
 
-export type LinksRequestClient = {
+export type IssueLinksRequestClient = {
 	request<T>(
 		path: string,
 		options: TrackerRequestOptions<T>,
 	): Promise<T | undefined | Response>;
 	baseUrl?: string;
 };
-export type IssueLinksRequestClient = LinksRequestClient;
-export type IssueLinksClient = LinksRequestClient;
-export type LinksClient = LinksRequestClient;
-export type Link = IssueLink;
+export type IssueLinksClient = IssueLinksRequestClient;
 
 export type IssueLinkRequestControls = Pick<
 	TrackerRequestOptions,
@@ -65,20 +58,15 @@ export type IssueLinkRequestControls = Pick<
 >;
 export type IssueLinksServiceOptions = IssueLinkRequestControls & {
 	config?: TrackerConfig;
-	client?: LinksRequestClient;
+	client?: IssueLinksRequestClient;
 	request?: IssueLinkRequestControls;
 	controls?: IssueLinkRequestControls;
-	baseUrl?: string;
 };
 export type ListIssueLinksOptions = IssueLinksServiceOptions & {
 	limit?: number;
 };
 export type AddIssueLinkOptions = IssueLinksServiceOptions;
 export type DeleteIssueLinkOptions = IssueLinksServiceOptions;
-export type LinksServiceOptions = IssueLinksServiceOptions;
-export type ListLinksOptions = ListIssueLinksOptions;
-export type AddLinkOptions = AddIssueLinkOptions;
-export type DeleteLinkOptions = DeleteIssueLinkOptions;
 
 export type IssueLinkHeaders = TrackerHeaders;
 export type IssueLinkResponse = IssueLink;

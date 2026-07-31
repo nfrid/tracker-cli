@@ -71,6 +71,20 @@ describe("issue links service adapter", () => {
 			maxRetries: 2,
 			headers: { "x-test": "ok" },
 		});
+		const validPairs: Array<[string, string]> = [["x-pair", "yes"]];
+		await expect(
+			listIssueLinks("Q", { client, headers: validPairs }),
+		).resolves.toHaveLength(1);
+		const sparse: Array<[string, string]> = [];
+		sparse.length = 1;
+		const accessor: Array<[string, string]> = [["x", "ok"]];
+		Object.defineProperty(accessor, "0", { get: () => ["x", "ok"] });
+		const custom: Array<[string, string]> = [["x", "ok"]];
+		Object.defineProperty(custom, "extra", { value: "bad", enumerable: true });
+		for (const headers of [sparse, accessor, custom])
+			await expect(
+				listIssueLinks("Q", { client, headers }),
+			).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
 	});
 
 	test("supports own and class clients but rejects Object.prototype pollution", async () => {
@@ -117,6 +131,7 @@ describe("issue links service adapter", () => {
 			{ client, signal: {} },
 			{ client, maxRetries: -1 },
 			{ client, headers: { toJSON: "bad" } },
+			{ client, baseUrl: "https://unused.test" },
 			{ client, config: { ...config, token: "" } },
 		])
 			await expect(listIssueLinks("Q", options as never)).rejects.toMatchObject(
@@ -148,8 +163,12 @@ describe("issue links service adapter", () => {
 
 	test("uses actual v3 fetch auth and retries GET but not POST/DELETE", async () => {
 		const originalFetch = globalThis.fetch;
-		const seen: Array<{ url: string; method: string; auth: string | null }> =
-			[];
+		const seen: Array<{
+			url: string;
+			method: string;
+			auth: string | null;
+			pair: string | null;
+		}> = [];
 		let getAttempts = 0;
 		globalThis.fetch = (async (input, init) => {
 			const request = new Request(String(input), init);
@@ -157,6 +176,7 @@ describe("issue links service adapter", () => {
 				url: request.url,
 				method: request.method,
 				auth: request.headers.get("authorization"),
+				pair: request.headers.get("x-pair"),
 			});
 			if (request.method === "GET" && getAttempts++ === 0)
 				return new Response("busy", {
@@ -171,7 +191,12 @@ describe("issue links service adapter", () => {
 			});
 		}) as typeof fetch;
 		try {
-			await expect(listIssueLinks("Q/1", { config })).resolves.toHaveLength(1);
+			await expect(
+				listIssueLinks("Q/1", {
+					config,
+					headers: [["x-pair", "yes"]],
+				}),
+			).resolves.toHaveLength(1);
 			await expect(
 				addIssueLink(
 					"Q/1",
@@ -189,6 +214,50 @@ describe("issue links service adapter", () => {
 				"DELETE https://tracker.test/v3/issues/Q%2F1/links/1",
 			]);
 			expect(seen[0]?.auth).toBe("OAuth secret-token");
+			expect(seen[0]?.pair).toBe("yes");
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
+	test("never retries POST or DELETE after 429/500", async () => {
+		const originalFetch = globalThis.fetch;
+		const calls: string[] = [];
+		globalThis.fetch = (async (input, init) => {
+			const request = new Request(String(input), init);
+			calls.push(request.method);
+			return new Response("secret-token in body", {
+				status: request.method === "POST" ? 429 : 500,
+				headers: { "retry-after": "0" },
+			});
+		}) as typeof fetch;
+		try {
+			await expect(
+				addIssueLink("Q", { relationship: "relates", issue: "Q2" }, { config }),
+			).rejects.toMatchObject({ status: 429 });
+			await expect(deleteIssueLink("Q", "1", { config })).rejects.toMatchObject(
+				{ status: 500 },
+			);
+			expect(calls).toEqual(["POST", "DELETE"]);
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
+	test("honors a pre-aborted signal without fetching or retrying", async () => {
+		const originalFetch = globalThis.fetch;
+		let calls = 0;
+		globalThis.fetch = (async () => {
+			calls += 1;
+			return Response.json([link]);
+		}) as unknown as typeof fetch;
+		const controller = new AbortController();
+		controller.abort();
+		try {
+			await expect(
+				listIssueLinks("Q", { config, signal: controller.signal }),
+			).rejects.toMatchObject({ code: "ABORTED" });
+			expect(calls).toBe(0);
 		} finally {
 			globalThis.fetch = originalFetch;
 		}

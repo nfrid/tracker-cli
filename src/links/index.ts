@@ -1,22 +1,15 @@
 export {
 	addIssueLink,
 	createIssueLinksClient,
-	createLinksClient,
 	deleteIssueLink,
 	listIssueLinks,
 	TrackerIssueLinksClient,
-	TrackerLinksClient,
 } from "./client.ts";
 export {
 	assertPlainDataRecord,
 	buildAddIssueLinkRequest,
-	buildAddLinkRequest,
 	buildDeleteIssueLinkRequest,
-	buildDeleteLinkRequest,
-	buildListIssueLinkRequest,
 	buildListIssueLinksRequest,
-	buildListLinksRequest,
-	buildListRequest,
 	normalizeIssueLinkIdentifier,
 	normalizeIssueLinkLimit,
 	normalizeIssueLinkRelationship,
@@ -30,8 +23,6 @@ export {
 export type {
 	AddIssueLinkInput,
 	AddIssueLinkOptions,
-	AddLinkInput,
-	AddLinkOptions,
 	BuiltAddIssueLinkRequest,
 	BuiltDeleteIssueLinkRequest,
 	BuiltListIssueLinksRequest,
@@ -43,18 +34,10 @@ export type {
 	IssueLinksClient,
 	IssueLinksRequestClient,
 	IssueLinksServiceOptions,
-	Link,
-	LinkRelationship,
-	LinksClient,
-	LinksRequestClient,
-	LinksServiceOptions,
 	ListIssueLinksOptions,
-	ListLinksOptions,
 } from "./types.ts";
 export {
 	DEFAULT_ISSUE_LINKS_LIMIT,
-	DEFAULT_LINKS_LIMIT,
 	ISSUE_LINK_RELATIONSHIPS,
 	MAX_ISSUE_LINKS_LIMIT,
-	MAX_LINKS_LIMIT,
 } from "./types.ts";

@@ -48,13 +48,6 @@ export function buildDeleteIssueLinkRequest(
 	};
 }
 
-/** Compatibility aliases for callers that use the shorter resource spelling. */
-export const buildListLinksRequest = buildListIssueLinksRequest;
-export const buildListIssueLinkRequest = buildListIssueLinksRequest;
-export const buildListRequest = buildListIssueLinksRequest;
-export const buildAddLinkRequest = buildAddIssueLinkRequest;
-export const buildDeleteLinkRequest = buildDeleteIssueLinkRequest;
-
 export function normalizeIssueLinkLimit(value: unknown): number {
 	if (
 		!Number.isSafeInteger(value) ||
