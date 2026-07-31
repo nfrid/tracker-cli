@@ -148,7 +148,7 @@ export function isJsonMode(args: string[]): boolean {
 
 export function formatCliError(error: unknown): string {
 	if (error instanceof CommanderError) {
-		return styles.error(error.message);
+		return styles.error(String(redactSecrets(error.message)));
 	}
 
 	if (error instanceof TrackerApiError) {
@@ -158,10 +158,10 @@ export function formatCliError(error: unknown): string {
 	}
 
 	if (error instanceof Error) {
-		return styles.error(error.message);
+		return styles.error(String(redactSecrets(error.message)));
 	}
 
-	return styles.error(String(error));
+	return styles.error(String(redactSecrets(String(error))));
 }
 
 export function getCliExitCode(error: unknown): number {
