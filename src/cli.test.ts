@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { CommanderError } from "commander";
-import { getCliExitCode, runCli } from "./cli.ts";
+import { formatCliError, getCliExitCode, runCli } from "./cli.ts";
 import type { CommandContext } from "./commands/types.ts";
 import { CliError } from "./errors.ts";
 import { TrackerApiError } from "./tracker/client.ts";
@@ -32,6 +32,16 @@ afterEach(() => {
 });
 
 describe("runCli", () => {
+	test("redacts configured values from human API error details", () => {
+		Bun.env.YANDEX_TRACKER_ORG_ID = "org/one";
+		Bun.env.YANDEX_TRACKER_CLOUD_ORG_ID = "cloud two";
+		const message = formatCliError(
+			new TrackerApiError("failed", 500, "org/one cloud%20two test-token"),
+		);
+		expect(message).not.toContain("org/one");
+		expect(message).not.toContain("cloud%20two");
+		expect(message).not.toContain("test-token");
+	});
 	test("keeps the formatted issue output contract", async () => {
 		mockIssueFetch();
 		const output = createOutput();

@@ -1,5 +1,6 @@
 import { Command as CommanderCommand, CommanderError, Option } from "commander";
 import { writeCliJsonError } from "./cli/errors.ts";
+import { redactSecrets } from "./cli/output.ts";
 import { attachmentsCommand } from "./commands/attachments.ts";
 import { issueCommand } from "./commands/issue.ts";
 import type { CommandContext } from "./commands/types.ts";
@@ -153,7 +154,7 @@ export function formatCliError(error: unknown): string {
 	if (error instanceof TrackerApiError) {
 		const details = error.responseBody ? `\n${error.responseBody}` : "";
 
-		return `${styles.error(error.message)}${details}`;
+		return styles.error(String(redactSecrets(`${error.message}${details}`)));
 	}
 
 	if (error instanceof Error) {

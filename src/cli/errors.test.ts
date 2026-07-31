@@ -2,7 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { z } from "zod";
 import { CliError } from "../errors.ts";
 import { TrackerApiError } from "../tracker/client.ts";
-import { getJsonErrorCode, toJsonError, writeCliJsonError } from "./errors.ts";
+import {
+	getJsonErrorCode,
+	isJsonErrorEnvelope,
+	toJsonError,
+	writeCliJsonError,
+} from "./errors.ts";
+import { redactSecrets, writeJsonSuccess } from "./output.ts";
 
 function createOutput(): {
 	context: Parameters<typeof writeCliJsonError>[0];
@@ -88,6 +94,41 @@ describe("JSON CLI error contract", () => {
 			message: "Tracker authentication failed",
 		});
 		expect(JSON.stringify(result)).not.toContain("super-secret");
+	});
+
+	test("rejects unknown error codes", () => {
+		expect(
+			isJsonErrorEnvelope({
+				schemaVersion: 1,
+				ok: false,
+				error: { code: "UNKNOWN", message: "x" },
+			}),
+		).toBe(false);
+	});
+
+	test("redacts labels and preserves repeated references", () => {
+		Bun.env.YANDEX_TRACKER_TOKEN = "token-value";
+		const shared = { value: "token-value" };
+		expect(redactSecrets({ a: shared, b: shared })).toEqual({
+			a: { value: "[REDACTED]" },
+			b: { value: "[REDACTED]" },
+		});
+		expect(
+			redactSecrets(
+				"token: abc authorization=def credential: ghi secret=value",
+			),
+		).toBe(
+			"token: [REDACTED] authorization=[REDACTED] credential: [REDACTED] secret=[REDACTED]",
+		);
+	});
+
+	test("normalizes cycles and BigInt without partial output", () => {
+		const output = createOutput();
+		const cycle: Record<string, unknown> = {};
+		cycle.self = cycle;
+		expect(() => writeJsonSuccess(output.context, cycle)).toThrow(CliError);
+		expect(() => writeJsonSuccess(output.context, 1n)).toThrow(CliError);
+		expect(output.stdout()).toBe("");
 	});
 
 	test("writes one versioned error document", () => {

@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { main } from "./bin.ts";
+import type { CommandContext } from "./commands/types.ts";
 
 type CliProcessResult = {
 	exitCode: number;
@@ -40,6 +42,49 @@ describe("bin JSON and human error routing", () => {
 				code: "CONFIG_ERROR",
 				message: "Tracker configuration is invalid",
 			},
+		});
+		expect(result.stdout.match(/"schemaVersion"/g)).toHaveLength(1);
+		expect(result.stderr).toBe("");
+	});
+
+	test("maps injected env-load failures to one CONFIG_ERROR envelope", async () => {
+		let stdout = "";
+		let stderr = "";
+		const exitCode = await main(
+			["--json"],
+			async () => {
+				throw new Error("token=secret");
+			},
+			{
+				stdout: {
+					write: (value: string) => {
+						stdout += value;
+						return true;
+					},
+				},
+				stderr: {
+					write: (value: string) => {
+						stderr += value;
+						return true;
+					},
+				},
+			} as CommandContext,
+		);
+		expect(exitCode).not.toBe(0);
+		expect(JSON.parse(stdout).error).toEqual({
+			code: "CONFIG_ERROR",
+			message: "Tracker configuration is invalid",
+		});
+		expect(stdout.match(/"schemaVersion"/g)).toHaveLength(1);
+		expect(stderr).toBe("");
+	});
+
+	test("writes one INVALID_ARGUMENT envelope when no command is given", async () => {
+		const result = await runBin(["--json"]);
+		expect(result.exitCode).not.toBe(0);
+		expect(JSON.parse(result.stdout).error).toMatchObject({
+			code: "INVALID_ARGUMENT",
+			message: expect.stringContaining("command"),
 		});
 		expect(result.stdout.match(/"schemaVersion"/g)).toHaveLength(1);
 		expect(result.stderr).toBe("");
