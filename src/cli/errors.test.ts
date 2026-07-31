@@ -8,7 +8,7 @@ import {
 	toJsonError,
 	writeCliJsonError,
 } from "./errors.ts";
-import { redactSecrets, writeJsonSuccess } from "./output.ts";
+import { redactSecrets, writeJsonError, writeJsonSuccess } from "./output.ts";
 
 function createOutput(): {
 	context: Parameters<typeof writeCliJsonError>[0];
@@ -155,6 +155,50 @@ describe("JSON CLI error contract", () => {
 		] as const) {
 			if (value === undefined) delete Bun.env[key];
 			else Bun.env[key] = value;
+		}
+	});
+
+	test("keeps short secrets out of metadata while redacting data and messages", () => {
+		const previous = [
+			Bun.env.YANDEX_TRACKER_TOKEN,
+			Bun.env.YANDEX_TRACKER_ORG_ID,
+			Bun.env.YANDEX_TRACKER_CLOUD_ORG_ID,
+		];
+		Bun.env.YANDEX_TRACKER_TOKEN = "x";
+		Bun.env.YANDEX_TRACKER_ORG_ID = "o";
+		delete Bun.env.YANDEX_TRACKER_CLOUD_ORG_ID;
+		try {
+			const errorOutput = createOutput();
+			writeJsonError(errorOutput.context, {
+				code: "CONFIG_ERROR",
+				message: "oauth/default/CONFIG_ERROR token=x authorization=o",
+			});
+			const envelope = JSON.parse(errorOutput.stdout());
+			expect(isJsonErrorEnvelope(envelope)).toBe(true);
+			expect(envelope.error.code).toBe("CONFIG_ERROR");
+			expect(envelope.error.message).toContain("oauth/default/CONFIG_ERROR");
+			expect(envelope.error.message).toContain("token=[REDACTED]");
+			expect(envelope.error.message).toContain("authorization=[REDACTED]");
+
+			const successOutput = createOutput();
+			writeJsonSuccess(successOutput.context, {
+				config: { authType: "oauth", source: "default" },
+				exact: "x",
+				labeled: "token=x",
+			});
+			const data = JSON.parse(successOutput.stdout()).data;
+			expect(data.config).toEqual({ authType: "oauth", source: "default" });
+			expect(data.exact).toBe("[REDACTED]");
+			expect(data.labeled).toBe("token=[REDACTED]");
+		} finally {
+			for (const [key, value] of [
+				["YANDEX_TRACKER_TOKEN", previous[0]],
+				["YANDEX_TRACKER_ORG_ID", previous[1]],
+				["YANDEX_TRACKER_CLOUD_ORG_ID", previous[2]],
+			] as const) {
+				if (value === undefined) delete Bun.env[key];
+				else Bun.env[key] = value;
+			}
 		}
 	});
 
