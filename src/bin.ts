@@ -1,17 +1,36 @@
 #!/usr/bin/env bun
 
+import { writeCliJsonError } from "./cli/errors.ts";
 import { formatCliError, getCliExitCode, isJsonMode, runCli } from "./cli.ts";
+import type { CommandContext } from "./commands/types.ts";
 import { loadTrackerEnv } from "./env.ts";
+import { CliError } from "./errors.ts";
 
-const args = Bun.argv.slice(2);
-const json = isJsonMode(args);
-
-try {
-	await loadTrackerEnv();
-	await runCli(args);
-} catch (error) {
-	if (!json) {
-		console.error(formatCliError(error));
+export async function main(
+	args: string[],
+	loadEnv: () => Promise<void> = loadTrackerEnv,
+	streams: CommandContext = { stdout: process.stdout, stderr: process.stderr },
+): Promise<number> {
+	const json = isJsonMode(args);
+	try {
+		await loadEnv();
+	} catch (error) {
+		const configError = new CliError(
+			"Tracker configuration is invalid",
+			1,
+			"CONFIG_ERROR",
+		);
+		if (json) writeCliJsonError(streams, configError);
+		else streams.stderr.write(`${formatCliError(error)}\n`);
+		return getCliExitCode(configError);
 	}
-	process.exit(getCliExitCode(error));
+	try {
+		await runCli(args, streams);
+		return 0;
+	} catch (error) {
+		if (!json) streams.stderr.write(`${formatCliError(error)}\n`);
+		return getCliExitCode(error);
+	}
 }
+
+if (import.meta.main) process.exit(await main(Bun.argv.slice(2)));

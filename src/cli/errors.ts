@@ -7,6 +7,7 @@ import {
 	JSON_SCHEMA_VERSION,
 	type JsonErrorCode,
 	type JsonErrorEnvelope,
+	redactSecrets,
 	writeJsonError,
 } from "./output.ts";
 
@@ -89,14 +90,14 @@ export function getJsonErrorMessage(
 	}
 
 	if (error instanceof CliError) {
-		return redactSecrets(error.message);
+		return String(redactSecrets(error.message));
 	}
 
 	if (error instanceof Error) {
-		return redactSecrets(error.message);
+		return String(redactSecrets(error.message));
 	}
 
-	return redactSecrets(String(error));
+	return String(redactSecrets(String(error)));
 }
 
 export function toJsonError(error: unknown): JsonErrorEnvelope["error"] {
@@ -126,25 +127,18 @@ export function isJsonErrorEnvelope(
 		envelope.schemaVersion === JSON_SCHEMA_VERSION &&
 		envelope.ok === false &&
 		typeof envelope.error?.code === "string" &&
+		[
+			"INVALID_ARGUMENT",
+			"CONFIG_ERROR",
+			"AUTH_ERROR",
+			"FORBIDDEN",
+			"NOT_FOUND",
+			"VALIDATION_ERROR",
+			"RATE_LIMIT",
+			"TIMEOUT",
+			"API_ERROR",
+			"INVALID_TRANSITION",
+		].includes(envelope.error.code) &&
 		typeof envelope.error?.message === "string"
-	);
-}
-
-function redactSecrets(message: string): string {
-	const secrets = [
-		Bun.env.YANDEX_TRACKER_TOKEN,
-		Bun.env.YANDEX_TRACKER_CLOUD_ORG_ID,
-		Bun.env.YANDEX_TRACKER_ORG_ID,
-	].filter((value): value is string => Boolean(value));
-	let redacted = message;
-
-	for (const secret of secrets) {
-		redacted = redacted.replaceAll(secret, "[REDACTED]");
-		redacted = redacted.replaceAll(encodeURIComponent(secret), "[REDACTED]");
-	}
-
-	return redacted.replace(
-		/((?:token|authorization|credential|secret)(?:\s|[-_])*(?:value)?\s*[:=]\s*)[^\s,}]+/gi,
-		"$1[REDACTED]",
 	);
 }

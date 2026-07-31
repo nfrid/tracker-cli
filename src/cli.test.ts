@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { CommanderError } from "commander";
-import { getCliExitCode, runCli } from "./cli.ts";
+import { formatCliError, getCliExitCode, runCli } from "./cli.ts";
 import type { CommandContext } from "./commands/types.ts";
 import { CliError } from "./errors.ts";
 import { TrackerApiError } from "./tracker/client.ts";
@@ -32,6 +32,42 @@ afterEach(() => {
 });
 
 describe("runCli", () => {
+	test("redacts configured values from human API error details", () => {
+		Bun.env.YANDEX_TRACKER_ORG_ID = "org/one";
+		Bun.env.YANDEX_TRACKER_CLOUD_ORG_ID = "cloud two";
+		const message = formatCliError(
+			new TrackerApiError("failed", 500, "org/one cloud%20two test-token"),
+		);
+		expect(message).not.toContain("org/one");
+		expect(message).not.toContain("cloud%20two");
+		expect(message).not.toContain("test-token");
+	});
+	test("redacts configured secrets from legacy and JSON success output", async () => {
+		Bun.env.YANDEX_TRACKER_ORG_ID = "org/one";
+		Bun.env.YANDEX_TRACKER_CLOUD_ORG_ID = "cloud two";
+		mockSecretIssueFetch();
+		const legacy = createOutput();
+		await runCli(
+			["issue", "BTB-1", "--fields", "summary", "--raw"],
+			legacy.context,
+		);
+		expect(legacy.stdout()).toContain("ordinary");
+		expect(legacy.stdout()).not.toContain("test-token");
+		expect(legacy.stdout()).not.toContain("org/one");
+		expect(legacy.stdout()).not.toContain("cloud%20two");
+
+		mockSecretIssueFetch();
+		const json = createOutput();
+		await runCli(
+			["--json", "issue", "BTB-1", "--fields", "summary", "--raw"],
+			json.context,
+		);
+		expect(json.stdout()).toContain("ordinary");
+		expect(json.stdout()).not.toContain("test-token");
+		expect(json.stdout()).not.toContain("org/one");
+		expect(json.stdout()).not.toContain("cloud%20two");
+	});
+
 	test("keeps the formatted issue output contract", async () => {
 		mockIssueFetch();
 		const output = createOutput();
@@ -245,6 +281,16 @@ describe("getCliExitCode", () => {
 		expect(getCliExitCode(new Error("failed"))).toBe(1);
 	});
 });
+
+function mockSecretIssueFetch(): void {
+	globalThis.fetch = (async (input) => {
+		if (String(input).includes("/comments")) return Response.json([]);
+		return Response.json({
+			key: "BTB-1",
+			summary: "ordinary test-token org/one cloud%20two",
+		});
+	}) as typeof fetch;
+}
 
 function mockIssueFetch(): void {
 	globalThis.fetch = (async (input) => {

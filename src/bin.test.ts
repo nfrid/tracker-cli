@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { main } from "./bin.ts";
+import type { CommandContext } from "./commands/types.ts";
 
 type CliProcessResult = {
 	exitCode: number;
@@ -45,6 +47,77 @@ describe("bin JSON and human error routing", () => {
 		expect(result.stderr).toBe("");
 	});
 
+	test("maps injected env-load failures to one CONFIG_ERROR envelope", async () => {
+		let stdout = "";
+		let stderr = "";
+		const exitCode = await main(
+			["--json"],
+			async () => {
+				throw new Error("token=secret");
+			},
+			{
+				stdout: {
+					write: (value: string) => {
+						stdout += value;
+						return true;
+					},
+				},
+				stderr: {
+					write: (value: string) => {
+						stderr += value;
+						return true;
+					},
+				},
+			} as CommandContext,
+		);
+		expect(exitCode).not.toBe(0);
+		expect(JSON.parse(stdout).error).toEqual({
+			code: "CONFIG_ERROR",
+			message: "Tracker configuration is invalid",
+		});
+		expect(stdout.match(/"schemaVersion"/g)).toHaveLength(1);
+		expect(stderr).toBe("");
+	});
+
+	test("writes one INVALID_ARGUMENT envelope when no command is given", async () => {
+		const result = await runBin(["--json"]);
+		expect(result.exitCode).not.toBe(0);
+		expect(JSON.parse(result.stdout).error).toMatchObject({
+			code: "INVALID_ARGUMENT",
+			message: expect.stringContaining("command"),
+		});
+		expect(result.stdout.match(/"schemaVersion"/g)).toHaveLength(1);
+		expect(result.stderr).toBe("");
+	});
+
+	test("redacts human injected env-load failures", async () => {
+		const previous = [
+			Bun.env.YANDEX_TRACKER_TOKEN,
+			Bun.env.YANDEX_TRACKER_ORG_ID,
+			Bun.env.YANDEX_TRACKER_CLOUD_ORG_ID,
+		];
+		Bun.env.YANDEX_TRACKER_TOKEN = "secret-token";
+		Bun.env.YANDEX_TRACKER_ORG_ID = "org/one";
+		Bun.env.YANDEX_TRACKER_CLOUD_ORG_ID = "cloud two";
+		const result = await runMain([], async () => {
+			throw new Error("token=secret-token org=org/one cloud=cloud two");
+		});
+		for (const [key, value] of [
+			["YANDEX_TRACKER_TOKEN", previous[0]],
+			["YANDEX_TRACKER_ORG_ID", previous[1]],
+			["YANDEX_TRACKER_CLOUD_ORG_ID", previous[2]],
+		] as const) {
+			if (value === undefined) delete Bun.env[key];
+			else Bun.env[key] = value;
+		}
+		expect(result.exitCode).not.toBe(0);
+		expect(result.stdout).toBe("");
+		expect(result.stderr).toContain("token=");
+		expect(result.stderr).not.toContain("token=secret-token");
+		expect(result.stderr).not.toContain("org/one");
+		expect(result.stderr).not.toContain("cloud two");
+	});
+
 	test("keeps human argument errors on stderr", async () => {
 		const result = await runBin(["issue"]);
 
@@ -69,6 +142,29 @@ async function runBin(
 		processHandle.exited,
 	]);
 
+	return { exitCode, stdout, stderr };
+}
+
+async function runMain(
+	args: string[],
+	loadEnv: () => Promise<void>,
+): Promise<CliProcessResult> {
+	let stdout = "";
+	let stderr = "";
+	const exitCode = await main(args, loadEnv, {
+		stdout: {
+			write: (value) => {
+				stdout += String(value);
+				return true;
+			},
+		},
+		stderr: {
+			write: (value) => {
+				stderr += String(value);
+				return true;
+			},
+		},
+	});
 	return { exitCode, stdout, stderr };
 }
 

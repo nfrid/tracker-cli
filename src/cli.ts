@@ -1,5 +1,6 @@
 import { Command as CommanderCommand, CommanderError, Option } from "commander";
 import { writeCliJsonError } from "./cli/errors.ts";
+import { redactSecrets } from "./cli/output.ts";
 import { attachmentsCommand } from "./commands/attachments.ts";
 import { issueCommand } from "./commands/issue.ts";
 import type { CommandContext } from "./commands/types.ts";
@@ -105,6 +106,24 @@ export async function runCli(
 	},
 ): Promise<void> {
 	try {
+		if (
+			isJsonMode(args) &&
+			!args.some(
+				(arg) =>
+					arg === "issue" ||
+					arg === "attachments" ||
+					arg === "--help" ||
+					arg === "-h" ||
+					arg === "--version" ||
+					arg === "-v",
+			)
+		) {
+			throw new CliError(
+				"A command is required (issue or attachments)",
+				1,
+				"INVALID_ARGUMENT",
+			);
+		}
 		await createProgram(context).parseAsync(args, { from: "user" });
 	} catch (error) {
 		if (
@@ -129,20 +148,20 @@ export function isJsonMode(args: string[]): boolean {
 
 export function formatCliError(error: unknown): string {
 	if (error instanceof CommanderError) {
-		return styles.error(error.message);
+		return styles.error(String(redactSecrets(error.message)));
 	}
 
 	if (error instanceof TrackerApiError) {
 		const details = error.responseBody ? `\n${error.responseBody}` : "";
 
-		return `${styles.error(error.message)}${details}`;
+		return styles.error(String(redactSecrets(`${error.message}${details}`)));
 	}
 
 	if (error instanceof Error) {
-		return styles.error(error.message);
+		return styles.error(String(redactSecrets(error.message)));
 	}
 
-	return styles.error(String(error));
+	return styles.error(String(redactSecrets(String(error))));
 }
 
 export function getCliExitCode(error: unknown): number {
