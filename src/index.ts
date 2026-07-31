@@ -73,6 +73,28 @@ export {
 	searchIssues,
 } from "./issues/search.ts";
 export {
+	type BuiltTransitionRequest,
+	buildTransitionBody,
+	buildTransitionRequest,
+	isResolutionRequiredResponse,
+	listTransitions,
+	normalizeIssueKey,
+	normalizeWorkflowIssueKey,
+	normalizeWorkflowKey,
+	normalizeWorkflowString,
+	resolveStatusTarget,
+	type StatusOptions,
+	selectResolution,
+	selectTransition,
+	setIssueStatus,
+	type TransitionBodyInput,
+	type TransitionClient,
+	type TransitionExecutionResponse,
+	type TransitionsOptions,
+	type WorkflowClient,
+	type WorkflowOptions,
+} from "./issues/transitions.ts";
+export {
 	type BuiltUpdateRequest,
 	buildUpdateRequest,
 	normalizeUpdateIssueKey,
@@ -97,10 +119,13 @@ export {
 	type TrackerRequestOptions,
 } from "./tracker/request.ts";
 export type {
+	ExecuteTransitionResponse,
 	IssueWithComments,
 	JsonObject,
 	JsonValue,
 	TrackerIssue,
 	TrackerResolution,
 	TrackerTransition,
+	TransitionScreen,
+	TransitionTarget,
 } from "./tracker/schemas.ts";

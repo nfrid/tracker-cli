@@ -3,10 +3,13 @@ import * as api from "./index.ts";
 import {
 	buildCreateRequest,
 	buildSearchRequest,
+	buildTransitionRequest,
 	buildUpdateRequest,
 	countIssues,
 	createIssue,
+	listTransitions,
 	searchIssues,
+	setIssueStatus,
 	updateIssue,
 } from "./index.ts";
 
@@ -47,5 +50,11 @@ describe("public API", () => {
 	test("exports the Phase 6 update functions", () => {
 		expect(typeof buildUpdateRequest).toBe("function");
 		expect(typeof updateIssue).toBe("function");
+	});
+
+	test("exports the Phase 7 workflow functions", () => {
+		expect(typeof buildTransitionRequest).toBe("function");
+		expect(typeof listTransitions).toBe("function");
+		expect(typeof setIssueStatus).toBe("function");
 	});
 });

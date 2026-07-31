@@ -40,9 +40,11 @@ describe("TrackerClient typed endpoints", () => {
 				return Response.json({ key: "BTB-1", summary: "updated" });
 			}
 			if (url.pathname.endsWith("/transitions")) {
-				return Response.json([{ id: "start" }]);
+				return Response.json([
+					{ id: "start", to: { id: "ready", key: "ready", display: "Ready" } },
+				]);
 			}
-			return Response.json([{ id: "fixed" }]);
+			return Response.json([{ id: 42, key: "fixed", name: "Fixed" }]);
 		}) as unknown as typeof fetch;
 
 		const tracker = new TrackerClient(config);
@@ -57,12 +59,14 @@ describe("TrackerClient typed endpoints", () => {
 			tracker.updateIssue("BTB-1", { summary: "updated" }),
 		).resolves.toEqual({ key: "BTB-1", summary: "updated" });
 		await expect(tracker.getTransitions("BTB-1")).resolves.toEqual([
-			{ id: "start" },
+			{ id: "start", to: { id: "ready", key: "ready", display: "Ready" } },
 		]);
 		await expect(
 			tracker.executeTransition("BTB-1", "close", { resolution: "fixed" }),
 		).resolves.toEqual({ key: "BTB-2" });
-		await expect(tracker.getResolutions()).resolves.toEqual([{ id: "fixed" }]);
+		await expect(tracker.getResolutions()).resolves.toEqual([
+			{ id: 42, key: "fixed", name: "Fixed" },
+		]);
 
 		expect(
 			requests.map((request) => `${request.method} ${request.url}`),
@@ -166,6 +170,26 @@ describe("TrackerClient typed endpoints", () => {
 		}
 
 		expect(attempts).toEqual(["POST", "PATCH", "POST"]);
+	});
+
+	test("accepts official transition-array execution and rejects malformed execution data", async () => {
+		let calls = 0;
+		globalThis.fetch = (async () => {
+			calls += 1;
+			if (calls === 1) {
+				return Response.json([{ id: "close", to: { id: 4, key: "closed" } }]);
+			}
+			return Response.json("not-a-valid-execution");
+		}) as unknown as typeof fetch;
+		const tracker = new TrackerClient(config);
+		await expect(tracker.executeTransition("BTB-1", "close")).resolves.toEqual([
+			{ id: "close", to: { id: 4, key: "closed" } },
+		]);
+		await expect(
+			tracker.executeTransition("BTB-1", "close"),
+		).rejects.toMatchObject({
+			code: "INVALID_RESPONSE",
+		});
 	});
 
 	test("requires bodies for ordinary endpoints but accepts empty execution success", async () => {

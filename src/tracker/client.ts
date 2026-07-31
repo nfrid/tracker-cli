@@ -6,6 +6,8 @@ import {
 	type TrackerRequestOptions,
 } from "./request.ts";
 import {
+	type ExecuteTransitionResponse,
+	executeTransitionResponseSchema,
 	type IssueWithComments,
 	issueCountResponseSchema,
 	issueMutationResponseSchema,
@@ -16,6 +18,8 @@ import {
 	jsonArraySchema,
 	jsonObjectSchema,
 	resolutionsResponseSchema,
+	type TrackerResolution,
+	type TrackerTransition,
 	transitionsResponseSchema,
 } from "./schemas.ts";
 
@@ -136,8 +140,8 @@ export class TrackerClient {
 	async getTransitions(
 		issueKey: string,
 		options: TrackerRequestControls = {},
-	): Promise<JsonObject[]> {
-		return request<JsonObject[]>(
+	): Promise<TrackerTransition[]> {
+		return request<TrackerTransition[]>(
 			this.config,
 			`/issues/${encodeURIComponent(issueKey)}/transitions`,
 			{
@@ -153,8 +157,8 @@ export class TrackerClient {
 		transitionId: string,
 		body?: JsonObject,
 		options: TrackerRequestControls = {},
-	): Promise<JsonObject | undefined> {
-		return request<JsonObject>(
+	): Promise<TrackerTransition[] | JsonObject | undefined> {
+		return request<ExecuteTransitionResponse>(
 			this.config,
 			`/issues/${encodeURIComponent(issueKey)}/transitions/${encodeURIComponent(transitionId)}/_execute`,
 			{
@@ -162,7 +166,7 @@ export class TrackerClient {
 				method: "POST",
 				body,
 				allowEmpty: true,
-				schema: issueMutationResponseSchema,
+				schema: executeTransitionResponseSchema,
 			},
 		);
 	}
@@ -170,14 +174,14 @@ export class TrackerClient {
 	async getIssueTransitions(
 		issueKey: string,
 		options: TrackerRequestControls = {},
-	): Promise<JsonObject[]> {
+	): Promise<TrackerTransition[]> {
 		return this.getTransitions(issueKey, options);
 	}
 
 	async getResolutions(
 		options: TrackerRequestControls = {},
-	): Promise<JsonObject[]> {
-		return request<JsonObject[]>(this.config, "/resolutions", {
+	): Promise<TrackerResolution[]> {
+		return request<TrackerResolution[]>(this.config, "/resolutions", {
 			...options,
 			method: "GET",
 			schema: resolutionsResponseSchema,
