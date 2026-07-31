@@ -283,12 +283,50 @@ function hasResolutionRequiredContext(value: unknown, field?: string): boolean {
 	if (typeof value === "string") {
 		return hasResolutionRequiredPhrase(field ? `${field}: ${value}` : value);
 	}
-	if (Array.isArray(value))
+	if (Array.isArray(value)) {
 		return value.some((item) => hasResolutionRequiredContext(item));
+	}
 	if (!isPlainRecord(value)) return false;
-	return Object.entries(value).some(([key, item]) =>
-		hasResolutionRequiredContext(item, key),
+
+	const entries = Object.entries(value);
+	if (hasResolutionRequiredSiblings(entries)) return true;
+	return entries.some(([key, item]) => hasResolutionRequiredContext(item, key));
+}
+
+function hasResolutionRequiredSiblings(
+	entries: Array<[string, unknown]>,
+): boolean {
+	const identity = entries.some(
+		([key, value]) =>
+			isResolutionIdentityField(key) &&
+			typeof value === "string" &&
+			isResolutionIdentity(value),
 	);
+	if (!identity) return false;
+	return entries.some(
+		([key, value]) =>
+			isResolutionRequirementField(key) &&
+			typeof value === "string" &&
+			hasRequirementMarker(value),
+	);
+}
+
+function isResolutionIdentityField(key: string): boolean {
+	return ["field", "path", "property", "name"].includes(key.toLowerCase());
+}
+
+function isResolutionRequirementField(key: string): boolean {
+	return ["message", "error", "reason"].includes(key.toLowerCase());
+}
+
+function isResolutionIdentity(value: string): boolean {
+	return /(?:^|[^a-z0-9])resolution(?:$|[^a-z0-9])/i.test(value.trim());
+}
+
+function hasRequirementMarker(value: string): boolean {
+	const text = value.replaceAll(/\s+/g, " ").trim();
+	if (/(?:is\s+)?not\s+(?:required|missing)/i.test(text)) return false;
+	return /(?:required|missing|обязател|не\s+указан)/i.test(text);
 }
 
 function hasResolutionRequiredPhrase(value: string): boolean {

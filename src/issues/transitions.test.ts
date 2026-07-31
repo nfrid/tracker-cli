@@ -80,7 +80,13 @@ describe("workflow helpers", () => {
 			['{"message":"resolution is required"}', true],
 			['{"message":"resolution is missing"}', true],
 			['{"message":"resolution не указан"}', true],
+			['{"field":"resolution","message":"is required"}', true],
+			['{"path":"resolution","error":"missing"}', true],
+			['[{"field":"resolution","reason":"обязательно"}]', true],
+			['{"resolution":"required"}', true],
 			['{"resolution":"fixed","comment":"required"}', false],
+			['{"field":"resolution","message":"not required"}', false],
+			['{"field":"summary","message":"is required"}', false],
 			['{"message":"resolution not required"}', false],
 			['{"message":"resolution is not missing"}', false],
 		] as const) {

@@ -259,6 +259,22 @@ describe("workflow commands", () => {
 			['{"message":"resolution is required"}', "INVALID_TRANSITION", true],
 			['{"message":"resolution не указан"}', "INVALID_TRANSITION", true],
 			[
+				'{"field":"resolution","message":"is required"}',
+				"INVALID_TRANSITION",
+				true,
+			],
+			['{"path":"resolution","error":"missing"}', "INVALID_TRANSITION", true],
+			[
+				'[{"field":"resolution","reason":"не указан"}]',
+				"INVALID_TRANSITION",
+				true,
+			],
+			[
+				'{"field":"resolution","message":"not required"}',
+				"VALIDATION_ERROR",
+				false,
+			],
+			[
 				'{"resolution":"fixed","comment":"required"}',
 				"VALIDATION_ERROR",
 				false,
