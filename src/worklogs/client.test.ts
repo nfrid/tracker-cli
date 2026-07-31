@@ -238,6 +238,36 @@ describe("worklog service adapter", () => {
 		expect(called).toBe(false);
 	});
 
+	test("accepts null-prototype service options, controls, config, and headers", async () => {
+		const calls: Array<Record<string, unknown>> = [];
+		const client = {
+			request: async (_path: string, options: Record<string, unknown>) => {
+				calls.push(options);
+				return [responseWorklog];
+			},
+		} as never;
+		const options = Object.create(null) as Record<string, unknown>;
+		const request = Object.create(null) as Record<string, unknown>;
+		const controls = Object.create(null) as Record<string, unknown>;
+		const headers = Object.create(null) as Record<string, string>;
+		const config = Object.create(null) as Record<string, unknown>;
+		headers["x-test"] = "yes";
+		request.headers = headers;
+		request.maxRetries = 1;
+		controls.timeoutMs = 25;
+		config.baseUrl = "https://tracker.test/v2";
+		config.token = "secret";
+		config.authType = "oauth";
+		config.orgId = "org";
+		config.statusMap = Object.create(null);
+		options.client = client;
+		options.request = request;
+		options.controls = controls;
+		options.config = config;
+		await expect(listWorklogs("I", options as never)).resolves.toHaveLength(1);
+		expect(calls[0]).toMatchObject({ maxRetries: 1, timeoutMs: 25, headers });
+	});
+
 	test("reads only own nested control properties despite prototype pollution", async () => {
 		const pollutedPrototype = Object.prototype as Record<string, unknown>;
 		const originals = {

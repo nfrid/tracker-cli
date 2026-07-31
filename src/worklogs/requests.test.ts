@@ -43,6 +43,35 @@ describe("worklog request builders", () => {
 		});
 	});
 
+	test("accept null-prototype builder inputs without inherited access", () => {
+		const add = Object.create(null) as Record<string, unknown>;
+		add.start = "2024-01-01T00:00:00Z";
+		add.duration = "PT1H";
+		expect(buildAddWorklogRequest("I", add as never).body).toEqual({
+			start: "2024-01-01T00:00:00Z",
+			duration: "PT1H",
+		});
+		const edit = Object.create(null) as Record<string, unknown>;
+		edit.duration = "PT2H";
+		expect(buildEditWorklogRequest("I", "1", edit as never).body).toEqual({
+			duration: "PT2H",
+		});
+		const search = Object.create(null) as Record<string, unknown>;
+		search.createdBy = "alice";
+		const createdAt = Object.create(null) as Record<string, unknown>;
+		createdAt.from = "2024-01-01T00:00";
+		search.createdAt = createdAt;
+		expect(buildSearchWorklogsRequest(search as never).body).toEqual({
+			createdBy: "alice",
+			createdAt: { from: "2024-01-01T00:00" },
+		});
+		const custom = Object.create({ duration: "PT1H" }) as Record<
+			string,
+			unknown
+		>;
+		expect(() => buildEditWorklogRequest("I", "1", custom as never)).toThrow();
+	});
+
 	test("build exact global search body and enforce filters", () => {
 		expect(
 			buildSearchWorklogsRequest({

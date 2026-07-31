@@ -450,12 +450,11 @@ export function assertPlainDataRecord(
 	value: unknown,
 	label: string,
 ): asserts value is Record<string, unknown> {
-	if (
-		value === null ||
-		typeof value !== "object" ||
-		Array.isArray(value) ||
-		Object.getPrototypeOf(value) !== Object.prototype
-	) {
+	if (value === null || typeof value !== "object" || Array.isArray(value)) {
+		throw invalidArgument(`${label} must be a plain object.`);
+	}
+	const prototype = Object.getPrototypeOf(value);
+	if (prototype !== Object.prototype && prototype !== null) {
 		throw invalidArgument(`${label} must be a plain object.`);
 	}
 	for (const key of Reflect.ownKeys(value)) {
