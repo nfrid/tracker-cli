@@ -198,9 +198,81 @@ are validated before handlers, network calls, or mutations.
 
 ## Later capabilities
 
-After the core phases, consider comments, attachment upload, links, checklists,
-sprints, and worklogs. Keep each resource in its own module rather than growing
-a single all-purpose client.
+Keep each resource in its own module rather than growing a single all-purpose
+client. Existing v2 issue operations remain compatible while new resource APIs
+may select documented v3 endpoints explicitly. Safe reads retain bounded retry;
+mutations and deletes are never retried automatically. Every list operation has
+a limit and safety cap, every mutation supports a dry-run or an honest composite
+plan, and destructive commands require explicit confirmation.
+
+### Phase 9: Resource API foundation
+
+Status: planned.
+
+Add explicit v2/v3 URL selection without changing the existing base URL
+contract, multipart `FormData`/`Blob` bodies, binary and empty responses,
+cursor/`Link` pagination, opaque-ID validation, and resource-local command
+registration. Preserve all existing request, timeout, retry, credential, and
+public API behavior.
+
+### Phase 10: Comments CRUD
+
+Status: planned.
+
+Add paginated comment list plus add, edit, and confirmed delete commands. Support
+text files, markup type, follower notification, and attachment IDs. Preserve the
+existing `issue --fields comments` and merge-request comment behavior.
+
+### Phase 11: Attachments API
+
+Status: planned.
+
+Keep `attachments <issue>` as the legacy markdown-linked downloader while adding
+official list, one-file issue and temporary upload, direct download, and
+confirmed delete operations. Multipart output and errors never expose file
+contents, and downloaded filenames remain traversal- and overwrite-safe.
+
+### Phase 12: Worklogs
+
+Status: planned.
+
+Add issue worklog list, global search, add, edit, and confirmed delete. Validate
+timestamps and ISO-8601 durations locally, cap all collections, preserve exact
+API values in output, and never retry mutations.
+
+### Phase 13: Issue links
+
+Status: planned.
+
+Add link list, relationship-validated add, and confirmed delete. Keep link IDs
+and issue keys opaque and encoded, preserve direction and linked-object data,
+and do not invent an edit operation absent from the official API.
+
+### Phase 14: Checklists
+
+Status: planned.
+
+Add checklist list, add, edit, item delete, and confirmed clear. Editing first
+reads the current list and builds the API-required full-array PATCH while
+preserving unknown fields. A no-network dry-run reports a composite plan rather
+than claiming an exact request without a supplied snapshot.
+
+### Phase 15: Sprints
+
+Status: planned.
+
+Add board sprint list, sprint get, explicit issue sprint replacement, and
+confirmed clear. Reuse board configuration precedence, support multiple sprint
+IDs, and preserve the existing `update --sprint` behavior.
+
+### Phase 16: Cross-resource hardening
+
+Status: planned.
+
+Audit command discovery, global preflight, output formats, stable errors,
+redaction, public exports, documentation, and `mg` compatibility. Credential-
+gated integration remains read-only by default; live mutations require an
+explicitly designated queue and opt-in.
 
 ## Proposed module growth
 
