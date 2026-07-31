@@ -15,6 +15,11 @@ import { validateAttachmentCliArgs } from "./commands/attachments.ts";
 import type { CommandContext } from "./commands/types.ts";
 import { loadTrackerEnv } from "./env.ts";
 import { CliError } from "./errors.ts";
+import {
+	buildAddWorklogRequest,
+	buildDeleteWorklogRequest,
+	buildEditWorklogRequest,
+} from "./worklogs/index.ts";
 
 export type CliRunner = (
 	args: string[],
@@ -255,6 +260,36 @@ export function validateWorklogsMutationPreflight(args: string[]): void {
 			);
 		}
 	}
+	validateWorklogMutationRequest(args, operation as string, positional);
+}
+
+function validateWorklogMutationRequest(
+	args: string[],
+	operation: string,
+	positional: string[],
+): void {
+	const issue = positional[2] as string;
+	if (operation === "delete") {
+		buildDeleteWorklogRequest(issue, positional[3] as string);
+		return;
+	}
+	const duration = readOptionValue(args, "--duration") as string;
+	const comment =
+		countOptionOccurrences(args, "--comment") === 0
+			? {}
+			: { comment: readOptionValue(args, "--comment") as string };
+	if (operation === "add") {
+		buildAddWorklogRequest(issue, {
+			start: readOptionValue(args, "--start") as string,
+			duration,
+			...comment,
+		});
+		return;
+	}
+	buildEditWorklogRequest(positional[2] as string, positional[3] as string, {
+		duration,
+		...comment,
+	});
 }
 
 function missingWorklogArgument(name: "issue" | "record-id"): CliError {

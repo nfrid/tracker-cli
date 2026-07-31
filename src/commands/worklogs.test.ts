@@ -98,6 +98,61 @@ describe("worklogs CLI", () => {
 				"--comment-file",
 			],
 			["--json", "worklogs", "delete", "I", "7", "extra", "--confirm"],
+			[
+				"--json",
+				"worklogs",
+				"add",
+				"I",
+				"--start",
+				"2023-02-29T00:00:00Z",
+				"--duration",
+				"PT1H",
+			],
+			[
+				"--json",
+				"worklogs",
+				"add",
+				"I",
+				"--start",
+				"2024-01-01T00:00:00Z",
+				"--duration",
+				"PT0S",
+			],
+			[
+				"--json",
+				"worklogs",
+				"add",
+				"bad\nissue",
+				"--start",
+				"2024-01-01T00:00:00Z",
+				"--duration",
+				"PT1H",
+			],
+			[
+				"--json",
+				"worklogs",
+				"add",
+				"I",
+				"--start",
+				"2024-01-01T00:00:00Z",
+				"--duration",
+				"PT1H",
+				"--comment=\u0000",
+			],
+			["--json", "worklogs", "edit", "I", "bad\nrecord", "--duration", "PT1H"],
+			["--json", "worklogs", "edit", "I", "7", "--duration", "PT0S"],
+			[
+				"--json",
+				"worklogs",
+				"edit",
+				"I",
+				"7",
+				"--duration",
+				"PT1H",
+				"--comment=\u0000",
+			],
+			["--json", "worklogs", "delete", "bad\nissue", "7", "--confirm"],
+			["--json", "worklogs", "delete", "I", "bad\nrecord", "--confirm"],
 		]) {
 			let loads = 0;
 			const result = streams();
@@ -106,6 +161,7 @@ describe("worklogs CLI", () => {
 					args,
 					async () => {
 						loads += 1;
+						throw new Error("loader must not run");
 					},
 					result.context,
 				),
@@ -113,6 +169,26 @@ describe("worklogs CLI", () => {
 			expect(loads).toBe(0);
 			expect(JSON.parse(result.stdout()).error.code).toBe("INVALID_ARGUMENT");
 		}
+		let loads = 0;
+		expect(
+			await main(
+				[
+					"worklogs",
+					"add",
+					"I",
+					"--start",
+					"2024-01-01T00:00:00Z",
+					"--duration",
+					"PT1H",
+				],
+				async () => {
+					loads += 1;
+				},
+				streams().context,
+				async () => {},
+			),
+		).toBe(0);
+		expect(loads).toBe(1);
 	});
 
 	test("dry-runs add/edit/delete without loading configuration", async () => {
