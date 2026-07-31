@@ -36,6 +36,18 @@ export {
 } from "./config.ts";
 export { loadTrackerEnv } from "./env.ts";
 export { CliError, type CliErrorCode } from "./errors.ts";
+export {
+	type BuiltCreateRequest,
+	buildCreateRequest,
+	type CreateClient,
+	type CreateInput,
+	type CreateOptions,
+	type CreateRequestOptions,
+	createIssue,
+	parseGenericField,
+	parseGenericFields,
+	readDescriptionFile,
+} from "./issues/create.ts";
 export { formatIssue } from "./issues/format.ts";
 export type { GetIssueOptions, IssueFields } from "./issues/get-issue.ts";
 export {

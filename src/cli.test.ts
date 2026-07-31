@@ -298,6 +298,399 @@ describe("runCli", () => {
 		expect(output.stderr()).toBe("");
 	});
 
+	test("reconstructs create values beginning with dashes and preserves generic RHS", async () => {
+		const output = createOutput();
+		await runCli(
+			[
+				"create",
+				"--summary=--summary",
+				"--description=--description",
+				"--queue=--queue",
+				"--tag=--tag",
+				"--field=custom=--value=tail",
+				"--dry-run",
+			],
+			output.context,
+		);
+
+		expect(JSON.parse(output.stdout())).toEqual({
+			method: "POST",
+			path: "/issues",
+			body: {
+				summary: "--summary",
+				description: "--description",
+				queue: "--queue",
+				tags: ["--tag"],
+				custom: "--value=tail",
+			},
+		});
+		expect(output.stderr()).toBe("");
+	});
+
+	test("supports create dry-run plain and JSON positions without auth or fetch", async () => {
+		let fetchCalls = 0;
+		globalThis.fetch = (async () => {
+			fetchCalls += 1;
+			return Response.json({});
+		}) as unknown as typeof fetch;
+		const env = {};
+		for (const args of [
+			[
+				"create",
+				"--field",
+				"summary=Generic",
+				"--field",
+				"queue=GEN",
+				"--dry-run",
+			],
+			["--json", "create", "--summary", "S", "--queue", "Q", "--dry-run"],
+			["create", "--json", "--summary", "S", "--queue", "Q", "--dry-run"],
+		]) {
+			const output = createOutput();
+			await runCli(args, { ...output.context, config: { env } });
+			const document = JSON.parse(output.stdout());
+			if (args.includes("--json")) {
+				expect(document).toMatchObject({
+					schemaVersion: 1,
+					ok: true,
+					data: { method: "POST", path: "/issues" },
+				});
+			} else {
+				expect(document).toEqual({
+					method: "POST",
+					path: "/issues",
+					body: { summary: "Generic", queue: "GEN" },
+				});
+			}
+			expect(output.stderr()).toBe("");
+		}
+		expect(fetchCalls).toBe(0);
+	});
+
+	test("resolves create queue precedence through project-only fallback", async () => {
+		const root = mkdtempSync(
+			join(process.env.TMPDIR ?? "/tmp", "tracker-cli-create-"),
+		);
+		writeFileSync(join(root, ".tracker.json"), '{"queue":"PROJECT"}');
+		try {
+			const cases: Array<[string[], Record<string, string>, string]> = [
+				[["create", "--summary", "S", "--dry-run"], {}, "PROJECT"],
+				[
+					["create", "--summary", "S", "--dry-run"],
+					{ YANDEX_TRACKER_QUEUE: "ENV" },
+					"ENV",
+				],
+				[
+					["create", "--summary", "S", "--field", "queue=GEN", "--dry-run"],
+					{ YANDEX_TRACKER_QUEUE: "ENV" },
+					"GEN",
+				],
+				[
+					[
+						"--queue",
+						"GLOBAL",
+						"create",
+						"--summary",
+						"S",
+						"--field",
+						"queue=GEN",
+						"--dry-run",
+					],
+					{ YANDEX_TRACKER_QUEUE: "ENV" },
+					"GLOBAL",
+				],
+			];
+			for (const [args, env, expectedQueue] of cases) {
+				const output = createOutput();
+				await runCli(args, {
+					...output.context,
+					config: { cwd: root, env },
+				});
+				expect(JSON.parse(output.stdout()).body.queue).toBe(expectedQueue);
+			}
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("builds all typed create fields over generic collisions", async () => {
+		const output = createOutput();
+		await runCli(
+			[
+				"create",
+				"--summary",
+				" summary ",
+				"--description",
+				"exact\nbody",
+				"--queue",
+				" queue ",
+				"--type",
+				" Type ",
+				"--priority",
+				" Priority ",
+				"--assignee",
+				" assignee ",
+				"--parent",
+				" parent ",
+				"--sprint",
+				" sprint ",
+				"--tag",
+				" tag-one ",
+				"--tag",
+				"tag-two",
+				"--field",
+				"summary=generic",
+				"--field",
+				"description=generic",
+				"--field",
+				"queue=generic",
+				"--field",
+				"type=generic",
+				"--field",
+				"priority=generic",
+				"--field",
+				"assignee=generic",
+				"--field",
+				"parent=generic",
+				"--field",
+				'sprint:="generic"',
+				"--field",
+				'tags:=["generic"]',
+				"--dry-run",
+			],
+			output.context,
+		);
+		expect(JSON.parse(output.stdout()).body).toEqual({
+			summary: " summary ",
+			description: "exact\nbody",
+			queue: "queue",
+			type: "Type",
+			priority: "Priority",
+			assignee: "assignee",
+			parent: "parent",
+			sprint: ["sprint"],
+			tags: ["tag-one", "tag-two"],
+		});
+	});
+
+	test("reads exact, empty, conflicting, and missing create descriptions", async () => {
+		const root = mkdtempSync(
+			join(process.env.TMPDIR ?? "/tmp", "tracker-cli-create-"),
+		);
+		const path = join(root, "description.txt");
+		const emptyPath = join(root, "empty.txt");
+		writeFileSync(path, "  exact\n\ncontent  ", "utf8");
+		writeFileSync(emptyPath, "", "utf8");
+		try {
+			for (const [file, expected] of [
+				[path, "  exact\n\ncontent  "],
+				[emptyPath, ""],
+			] as const) {
+				const output = createOutput();
+				await runCli(
+					[
+						"create",
+						"--summary",
+						"S",
+						"--queue",
+						"Q",
+						"--description-file",
+						file,
+						"--dry-run",
+					],
+					output.context,
+				);
+				expect(JSON.parse(output.stdout()).body.description).toBe(expected);
+			}
+
+			const conflict = createOutput();
+			await expect(
+				runCli(
+					[
+						"--json",
+						"create",
+						"--summary",
+						"S",
+						"--queue",
+						"Q",
+						"--description",
+						"inline",
+						"--description-file",
+						path,
+					],
+					conflict.context,
+				),
+			).rejects.toThrow();
+			expect(JSON.parse(conflict.stdout())).toMatchObject({
+				error: { code: "INVALID_ARGUMENT" },
+			});
+			expect(conflict.stderr()).toBe("");
+
+			const missing = createOutput();
+			const missingPath = join(root, "missing.txt");
+			await expect(
+				runCli(
+					[
+						"--json",
+						"create",
+						"--summary",
+						"S",
+						"--queue",
+						"Q",
+						"--description-file",
+						missingPath,
+					],
+					missing.context,
+				),
+			).rejects.toThrow();
+			expect(JSON.parse(missing.stdout())).toMatchObject({
+				error: { code: "INVALID_ARGUMENT" },
+			});
+			expect(missing.stdout()).toContain(missingPath);
+			expect(missing.stderr()).toBe("");
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("posts live creates once and returns the response envelope", async () => {
+		const requests: Request[] = [];
+		globalThis.fetch = (async (
+			input: string | URL | Request,
+			init: RequestInit | undefined,
+		) => {
+			const request = new Request(String(input), init);
+			requests.push(request);
+			return Response.json({ key: "BTB-1" });
+		}) as unknown as typeof fetch;
+		const output = createOutput();
+		await runCli(["--json", "create", "--summary", "S", "--queue", "Q"], {
+			...output.context,
+			config: {
+				env: {
+					YANDEX_TRACKER_BASE_URL: "https://tracker.example/v2",
+					YANDEX_TRACKER_TOKEN: "token",
+					YANDEX_TRACKER_ORG_ID: "org",
+				},
+			},
+		});
+		expect(requests).toHaveLength(1);
+		expect(requests[0]?.method).toBe("POST");
+		expect(requests[0]?.url).toBe("https://tracker.example/v2/issues");
+		expect(await requests[0]?.json()).toEqual({ summary: "S", queue: "Q" });
+		expect(JSON.parse(output.stdout())).toEqual({
+			schemaVersion: 1,
+			ok: true,
+			data: { key: "BTB-1" },
+		});
+	});
+
+	test("redacts credentials from create dry-run and live output", async () => {
+		const env = {
+			YANDEX_TRACKER_BASE_URL: "https://tracker.example/v2",
+			YANDEX_TRACKER_TOKEN: "context-token",
+			YANDEX_TRACKER_ORG_ID: "context-org",
+		};
+		const dry = createOutput();
+		await runCli(
+			[
+				"--json",
+				"create",
+				"--summary",
+				"context-token",
+				"--queue",
+				"Q",
+				"--dry-run",
+			],
+			{ ...dry.context, config: { env } },
+		);
+		expect(dry.stdout()).not.toContain("context-token");
+
+		globalThis.fetch = (async () =>
+			Response.json({
+				secret: "context-token",
+				org: "context-org",
+			})) as unknown as typeof fetch;
+		const live = createOutput();
+		await runCli(["create", "--summary", "S", "--queue", "Q"], {
+			...live.context,
+			config: { env },
+		});
+		expect(live.stdout()).not.toContain("context-token");
+		expect(live.stdout()).not.toContain("context-org");
+	});
+
+	test("maps create invalid arguments and API validation to one JSON document", async () => {
+		const env = {
+			YANDEX_TRACKER_BASE_URL: "https://tracker.example/v2",
+			YANDEX_TRACKER_TOKEN: "token",
+			YANDEX_TRACKER_ORG_ID: "org",
+		};
+		for (const args of [
+			["--json", "create", "--summary", "S", "--queue", "Q", "--field", "bad"],
+			[
+				"create",
+				"--json",
+				"--summary",
+				"S",
+				"--queue",
+				"Q",
+				"--field",
+				"x:=bad",
+			],
+		]) {
+			const output = createOutput();
+			await expect(
+				runCli(args, { ...output.context, config: { env } }),
+			).rejects.toThrow();
+			expect(JSON.parse(output.stdout())).toMatchObject({
+				schemaVersion: 1,
+				ok: false,
+				error: { code: "INVALID_ARGUMENT" },
+			});
+			expect(output.stdout().match(/"schemaVersion"/g)).toHaveLength(1);
+			expect(output.stderr()).toBe("");
+		}
+
+		globalThis.fetch = (async () =>
+			Response.json(
+				{ error: "bad fields" },
+				{ status: 422 },
+			)) as unknown as typeof fetch;
+		const validation = createOutput();
+		await expect(
+			runCli(["--json", "create", "--summary", "S", "--queue", "Q"], {
+				...validation.context,
+				config: { env },
+			}),
+		).rejects.toBeInstanceOf(TrackerApiError);
+		expect(JSON.parse(validation.stdout())).toMatchObject({
+			error: { code: "VALIDATION_ERROR" },
+		});
+		expect(validation.stderr()).toBe("");
+	});
+
+	test("rejects invalid create JSON with one document and no stderr", async () => {
+		const output = createOutput();
+		await expect(
+			runCli(
+				[
+					"create",
+					"--json",
+					"--summary",
+					"S",
+					"--queue",
+					"Q",
+					"--field",
+					"x:=bad",
+				],
+				output.context,
+			),
+		).rejects.toThrow();
+		expect(output.stdout().match(/"schemaVersion"/g)).toHaveLength(1);
+		expect(output.stderr()).toBe("");
+	});
+
 	test("rejects a missing issue key without writing data", async () => {
 		const output = createOutput();
 
