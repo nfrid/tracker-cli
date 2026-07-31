@@ -19,6 +19,7 @@ import {
 	buildAddWorklogRequest,
 	buildDeleteWorklogRequest,
 	buildEditWorklogRequest,
+	readWorklogCommentFile,
 } from "./worklogs/index.ts";
 
 export type CliRunner = (
@@ -275,9 +276,15 @@ function validateWorklogMutationRequest(
 	}
 	const duration = readOptionValue(args, "--duration") as string;
 	const comment =
-		countOptionOccurrences(args, "--comment") === 0
-			? {}
-			: { comment: readOptionValue(args, "--comment") as string };
+		countOptionOccurrences(args, "--comment") > 0
+			? { comment: readOptionValue(args, "--comment") as string }
+			: countOptionOccurrences(args, "--comment-file") > 0
+				? {
+						comment: readWorklogCommentFile(
+							readOptionValue(args, "--comment-file") as string,
+						),
+					}
+				: {};
 	if (operation === "add") {
 		buildAddWorklogRequest(issue, {
 			start: readOptionValue(args, "--start") as string,

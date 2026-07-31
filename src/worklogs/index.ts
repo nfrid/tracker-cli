@@ -7,6 +7,7 @@ export {
 	searchWorklogs,
 	TrackerWorklogsClient,
 } from "./client.ts";
+export { readWorklogCommentFile } from "./comment-file.ts";
 export {
 	assertPlainDataRecord,
 	buildAddWorklogRequest,

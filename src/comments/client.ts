@@ -288,7 +288,7 @@ function readClientProperty(
 	key: "request" | "baseUrl",
 ): { present: boolean; value?: unknown } {
 	let current: object | null = value;
-	while (current !== null) {
+	while (current !== null && current !== Object.prototype) {
 		const descriptor = Object.getOwnPropertyDescriptor(current, key);
 		if (descriptor !== undefined) {
 			if (descriptor.get !== undefined || descriptor.set !== undefined) {
