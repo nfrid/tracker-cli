@@ -62,6 +62,10 @@ tracker-cli worklogs search --created-by alice --from 2026-01-01T00:00:00Z
 tracker-cli worklogs add BTB-123 --start 2026-01-01T09:00:00+0300 --duration PT2H --comment "Investigation"
 tracker-cli worklogs edit BTB-123 42 --duration PT1H --comment-file ./worklog.txt --dry-run
 tracker-cli worklogs delete BTB-123 42 --confirm
+tracker-cli links list BTB-123 --limit 20
+tracker-cli links add BTB-123 --relationship relates --linked-issue BTB-456
+tracker-cli links delete BTB-123 42 --confirm
+tracker-cli links add BTB-123 --relationship depends\ on --linked-issue BTB-456 --dry-run --json
 tracker-cli transitions BTB-123 --json
 tracker-cli status BTB-123 review --resolution fixed
 tracker-cli --format table search --queue BTB --limit 20
@@ -142,6 +146,12 @@ import {
   addWorklog,
   editWorklog,
   deleteWorklog,
+  listIssueLinks,
+  addIssueLink,
+  deleteIssueLink,
+  buildListIssueLinksRequest,
+  buildAddIssueLinkRequest,
+  buildDeleteIssueLinkRequest,
 } from "tracker-cli";
 
 await loadTrackerEnv();
@@ -187,7 +197,23 @@ const addedWorklog = await addWorklog("BTB-123", {
 });
 await editWorklog("BTB-123", "42", { duration: "PT1H" });
 await deleteWorklog("BTB-123", "42");
+const links = await listIssueLinks("BTB-123", { limit: 20 });
+const related = await addIssueLink("BTB-123", {
+  relationship: "relates",
+  issue: "BTB-456",
+});
+await deleteIssueLink("BTB-123", String(related.id));
+const linkRequest = buildAddIssueLinkRequest("BTB-123", {
+  relationship: "depends on",
+  issue: "BTB-456",
+});
 ```
+
+Issue-link relationships are the official v3 values (`relates`, `is dependent
+by`, `depends on`, `is subtask for`, `is parent task for`, `duplicates`, `is
+duplicated by`, `is epic of`, and `has epic`). The returned `direction` and
+linked `object` describe the relationship from the requested issue. Link IDs
+are opaque and must be supplied to `deleteIssueLink` (or `links delete`).
 
 Worklog timestamps use extended ISO calendar datetimes; starts require `Z` or a
 numeric timezone (`+0300` or `+03:00`), while search bounds may omit one.
