@@ -88,6 +88,15 @@ describe("public API", () => {
 		expect(typeof api.deleteAttachment).toBe("function");
 	});
 
+	test("exports the Phase 13 issue links resource", () => {
+		expect(typeof api.buildListIssueLinksRequest).toBe("function");
+		expect(typeof api.buildAddIssueLinkRequest).toBe("function");
+		expect(typeof api.buildDeleteIssueLinkRequest).toBe("function");
+		expect(typeof api.listIssueLinks).toBe("function");
+		expect(typeof api.addIssueLink).toBe("function");
+		expect(typeof api.deleteIssueLink).toBe("function");
+	});
+
 	test("exports the Phase 12 worklog resource", () => {
 		expect(typeof api.buildListWorklogsRequest).toBe("function");
 		expect(typeof api.buildSearchWorklogsRequest).toBe("function");

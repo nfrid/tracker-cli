@@ -246,7 +246,7 @@ API values in output, and never retry mutations.
 
 ### Phase 13: Issue links
 
-Status: planned.
+Status: complete.
 
 Add link list, relationship-validated add, and confirmed delete. Keep link IDs
 and issue keys opaque and encoded, preserve direction and linked-object data,

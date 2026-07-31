@@ -19,6 +19,7 @@ import {
 import { configCommand } from "./commands/config.ts";
 import { createCommand } from "./commands/create.ts";
 import { issueCommand } from "./commands/issue.ts";
+import { linksCommand, registerLinksCommands } from "./commands/links.ts";
 import { searchCommand } from "./commands/search.ts";
 import { statusCommand } from "./commands/status.ts";
 import { transitionsCommand } from "./commands/transitions.ts";
@@ -335,6 +336,16 @@ Environment:
 		{ includeConfig: false },
 	);
 
+	registerResourceCommand(
+		program,
+		{
+			name: linksCommand.name,
+			description: linksCommand.description,
+			register: (group) => registerLinksCommands(group, context),
+		},
+		{ includeConfig: false },
+	);
+
 	const config = program
 		.command(configCommand.name)
 		.description(configCommand.description);
@@ -542,7 +553,7 @@ export async function runCli(
 			(isBareConfigInvocation(args) || !hasCommand(args))
 		) {
 			throw new CliError(
-				"A command is required (issue, attachments, comments, worklogs, create, update, transitions, status, search, or config operation)",
+				"A command is required (issue, attachments, comments, worklogs, links, create, update, transitions, status, search, or config operation)",
 				1,
 				"INVALID_ARGUMENT",
 			);
@@ -685,6 +696,7 @@ const CLI_COMMANDS = new Set([
 	"config",
 	"comments",
 	"worklogs",
+	"links",
 ]);
 
 const CLI_OPTIONS_WITH_VALUES = new Set([
@@ -724,6 +736,8 @@ const CLI_OPTIONS_WITH_VALUES = new Set([
 	"--duration",
 	"--comment",
 	"--comment-file",
+	"--relationship",
+	"--linked-issue",
 ]);
 
 function hasCommand(args: string[]): boolean {

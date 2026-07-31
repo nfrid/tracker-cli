@@ -12,6 +12,7 @@ import {
 	validateOutputOptions,
 } from "./cli.ts";
 import { validateAttachmentCliArgs } from "./commands/attachments.ts";
+import { validateLinksCliArgs } from "./commands/links.ts";
 import type { CommandContext } from "./commands/types.ts";
 import { loadTrackerEnv } from "./env.ts";
 import { CliError } from "./errors.ts";
@@ -59,7 +60,8 @@ export async function main(
 			!isHelpOrVersion(args) &&
 			!isUpdateDryRun(args) &&
 			!isMutationDryRun(args) &&
-			!isWorklogsGroupInvocation(args)
+			!isWorklogsGroupInvocation(args) &&
+			!isLinksGroupInvocation(args)
 		) {
 			await loadEnv();
 		}
@@ -98,6 +100,12 @@ export function isWorklogsGroupInvocation(args: string[]): boolean {
 	return getPositionalAfterOptions(args).length === 1;
 }
 
+/** Bare links is a help invocation and must not resolve configuration. */
+export function isLinksGroupInvocation(args: string[]): boolean {
+	if (getCliCommand(args) !== "links") return false;
+	return getPositionalAfterOptions(args).length === 1;
+}
+
 /** Resource mutation definitions used by preflight and future resource commands. */
 export const RESOURCE_MUTATION_TABLE = {
 	comments: new Set(["add", "edit", "delete"]),
@@ -109,6 +117,7 @@ export const RESOURCE_MUTATION_TABLE = {
 export function validateMutationPreflight(args: string[]): void {
 	if (isHelpOrVersion(args)) return;
 	validateAttachmentCliArgs(args);
+	validateLinksCliArgs(args);
 	const command = getCliCommand(args);
 	if (command === "worklogs") {
 		validateWorklogsMutationPreflight(args);
@@ -449,6 +458,7 @@ export function isMutationDryRun(args: string[]): boolean {
 	if (isUpdateDryRun(args)) return true;
 	if (isCommentsMutationDryRun(args)) return true;
 	if (isWorklogsMutationDryRun(args)) return true;
+	if (isLinksMutationDryRun(args)) return true;
 	if (getCliCommand(args) !== "attachments") return false;
 	const positional = getPositionalAfterOptions(args);
 	if (!RESOURCE_MUTATION_TABLE.attachments.has(positional[1] as never))
@@ -458,6 +468,30 @@ export function isMutationDryRun(args: string[]): boolean {
 
 export function isAttachmentsMutationDryRun(args: string[]): boolean {
 	return getCliCommand(args) === "attachments" && isMutationDryRun(args);
+}
+
+/** Recognize only a genuine links mutation dry-run flag. */
+export function isLinksMutationDryRun(args: string[]): boolean {
+	if (getCliCommand(args) !== "links") return false;
+	const positional = getPositionalAfterOptions(args);
+	const operation = positional[1];
+	if (operation !== "add" && operation !== "delete") return false;
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === undefined) continue;
+		if (PRE_FLIGHT_VALUE_OPTIONS.has(arg)) {
+			if (args[index + 1] === "--dry-run") return false;
+			index += 1;
+			continue;
+		}
+		if (
+			arg.startsWith("--") &&
+			PRE_FLIGHT_VALUE_OPTIONS.has(arg.slice(0, arg.indexOf("=")))
+		)
+			continue;
+		if (arg === "--dry-run") return true;
+	}
+	return false;
 }
 
 /** Recognize only a genuine worklog mutation dry-run flag. */
@@ -591,6 +625,8 @@ const PRE_FLIGHT_VALUE_OPTIONS = new Set([
 	"--duration",
 	"--comment",
 	"--comment-file",
+	"--relationship",
+	"--linked-issue",
 ]);
 
 function getPositionalAfterOptions(args: string[]): string[] {
