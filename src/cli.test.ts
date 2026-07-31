@@ -508,7 +508,7 @@ describe("runCli", () => {
 	test("describes closed search as resolved-only", async () => {
 		const output = createOutput();
 		await runCli(["search", "--help"], output.context);
-		expect(output.stdout()).toContain("include resolved issues only");
+		expect(output.stdout()).toContain("search resolved issues only");
 		expect(output.stderr()).toBe("");
 	});
 

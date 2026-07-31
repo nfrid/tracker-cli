@@ -2,7 +2,7 @@ import { getTrackerConfig, type TrackerConfig } from "../config.ts";
 import { CliError } from "../errors.ts";
 import {
 	TrackerClient,
-	type TrackerRequestControls,
+	type TrackerSearchRequestControls,
 } from "../tracker/client.ts";
 import type { JsonObject } from "../tracker/schemas.ts";
 
@@ -42,12 +42,12 @@ export type BuiltSearchRequest = {
 
 export type SearchClient = Pick<TrackerClient, "searchIssues" | "countIssues">;
 
-export type SearchOptions = TrackerRequestControls & {
+export type SearchOptions = TrackerSearchRequestControls & {
 	config?: TrackerConfig;
 	client?: SearchClient;
 	/** Optional grouped request controls for callers that prefer this shape. */
-	request?: TrackerRequestControls;
-	controls?: TrackerRequestControls;
+	request?: TrackerSearchRequestControls;
+	controls?: TrackerSearchRequestControls;
 };
 
 const SORT_FIELD_PATTERN = /^[A-Za-z][A-Za-z0-9_.]*$/;
@@ -160,7 +160,8 @@ export async function countIssues(
 		page: 1,
 		perPage: SEARCH_PAGE_SIZE,
 	});
-	return client.countIssues({ query: built.body.query }, controls);
+	const { query: _query, ...countControls } = controls;
+	return client.countIssues({ query: built.body.query }, countControls);
 }
 
 function buildTql(input: SearchInput): string {
@@ -335,7 +336,9 @@ function applyConfiguredQueue(
 	return { ...input, queue: config?.queue };
 }
 
-function mergeRequestControls(options: SearchOptions): TrackerRequestControls {
+function mergeRequestControls(
+	options: SearchOptions,
+): TrackerSearchRequestControls {
 	const {
 		config: _config,
 		client: _client,
@@ -347,9 +350,9 @@ function mergeRequestControls(options: SearchOptions): TrackerRequestControls {
 }
 
 function composeObservers(
-	first: TrackerRequestControls["onResponse"],
-	second: TrackerRequestControls["onResponse"],
-): TrackerRequestControls["onResponse"] {
+	first: TrackerSearchRequestControls["onResponse"],
+	second: TrackerSearchRequestControls["onResponse"],
+): TrackerSearchRequestControls["onResponse"] {
 	return (response) => {
 		first?.(response);
 		second?.(response);

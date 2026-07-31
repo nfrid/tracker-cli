@@ -23,16 +23,11 @@ export { TrackerApiError } from "./request.ts";
 
 export type TrackerRequestControls = Pick<
 	TrackerRequestOptions,
-	| "headers"
-	| "timeoutMs"
-	| "signal"
-	| "maxRetries"
-	| "maxRetryDelayMs"
-	| "onResponse"
+	"headers" | "timeoutMs" | "signal" | "maxRetries" | "maxRetryDelayMs"
 >;
 
 export type TrackerSearchRequestControls = TrackerRequestControls &
-	Pick<TrackerRequestOptions, "query">;
+	Pick<TrackerRequestOptions, "query" | "onResponse">;
 
 const COMMENTS_PER_PAGE = 100;
 

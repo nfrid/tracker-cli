@@ -10,6 +10,11 @@ const establishedFunctionExports = [
 ] as const;
 
 const establishedClassExports = ["TrackerApiError", "TrackerClient"] as const;
+const searchFunctionExports = [
+	"buildSearchRequest",
+	"searchIssues",
+	"countIssues",
+] as const;
 
 describe("public API", () => {
 	test("keeps established function exports available", () => {
@@ -20,6 +25,12 @@ describe("public API", () => {
 
 	test("keeps established class exports available", () => {
 		for (const name of establishedClassExports) {
+			expect(typeof api[name]).toBe("function");
+		}
+	});
+
+	test("exports the Phase 4 search functions", () => {
+		for (const name of searchFunctionExports) {
 			expect(typeof api[name]).toBe("function");
 		}
 	});
