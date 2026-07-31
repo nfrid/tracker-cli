@@ -441,6 +441,55 @@ describe("runCli", () => {
 		).toHaveLength(1);
 	});
 
+	test("redacts context-injected credentials from plain and JSON search output", async () => {
+		const env = {
+			YANDEX_TRACKER_BASE_URL: "https://tracker.example/v2",
+			YANDEX_TRACKER_TOKEN: "  context-token  ",
+			YANDEX_TRACKER_ORG_ID: " context/org ",
+			YANDEX_TRACKER_CLOUD_ORG_ID: "context-cloud",
+		};
+		globalThis.fetch = (async () =>
+			Response.json([
+				{
+					ordinary: "ordinary-data",
+					token: "context-token",
+					org: "context/org",
+					encoded: "context%2Forg",
+					labeled:
+						"token=context-token org=context/org cloud-org=context-cloud",
+				},
+			])) as unknown as typeof fetch;
+
+		const plain = createOutput();
+		await runCli(["search", "--query", "Queue: BTB", "--limit", "1"], {
+			...plain.context,
+			config: { env },
+		});
+		const plainData = JSON.parse(plain.stdout())[0];
+		expect(plainData).toEqual({
+			ordinary: "ordinary-data",
+			token: "[REDACTED]",
+			org: "[REDACTED]",
+			encoded: "[REDACTED]",
+			labeled: "token=[REDACTED] org=[REDACTED] cloud-org=[REDACTED]",
+		});
+		expect(plain.stdout()).not.toContain("context-token");
+		expect(plain.stdout()).not.toContain("context/org");
+
+		const json = createOutput();
+		await runCli(
+			["search", "--json", "--query", "Queue: BTB", "--limit", "1"],
+			{
+				...json.context,
+				config: { env },
+			},
+		);
+		const jsonDocument = JSON.parse(json.stdout());
+		expect(jsonDocument.data).toEqual([plainData]);
+		expect(json.stdout()).not.toContain("context-cloud");
+		expect(json.stderr()).toBe("");
+	});
+
 	test("resolves project and environment queues and supports raw and closed search", async () => {
 		const root = mkdtempSync(
 			join(process.env.TMPDIR ?? "/tmp", "tracker-cli-search-"),

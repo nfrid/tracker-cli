@@ -96,6 +96,45 @@ describe("search request builder", () => {
 	});
 });
 
+describe("runtime search validation", () => {
+	const invalidInputs: Array<[string, unknown]> = [
+		["non-string query", { query: 42 }],
+		["non-string queue", { queue: null }],
+		["non-string assignee", { queue: "Q", assignee: {} }],
+		["non-string status", { queue: "Q", status: [] }],
+		["non-string sprint", { queue: "Q", sprint: true }],
+		["non-boolean closed", { queue: "Q", closed: "true" }],
+		["non-array sort", { queue: "Q", sort: {} }],
+		["null sort item", { queue: "Q", sort: [null] }],
+		[
+			"null sort field",
+			{ queue: "Q", sort: [{ field: null, direction: "asc" }] },
+		],
+		[
+			"invalid sort direction",
+			{ queue: "Q", sort: [{ field: "key", direction: null }] },
+		],
+		["non-array fields", { queue: "Q", fields: {} }],
+		["non-string field", { queue: "Q", fields: [null] }],
+		["non-number limit", { queue: "Q", limit: {} }],
+	];
+
+	for (const [name, input] of invalidInputs) {
+		test(`rejects ${name} with INVALID_ARGUMENT`, () => {
+			expect(() => buildSearchRequest(input as never)).toThrow(CliError);
+		});
+	}
+
+	test("rejects builder-only pagination on high-level APIs", async () => {
+		await expect(
+			searchIssues({ queue: "Q", page: 1 } as never),
+		).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+		await expect(
+			countIssues({ queue: "Q", perPage: 50 } as never),
+		).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+	});
+});
+
 describe("search pagination", () => {
 	test("reduces the final page and never makes an extra request", async () => {
 		const requests: Array<{ page: string; perPage: string }> = [];
@@ -158,7 +197,10 @@ describe("search pagination", () => {
 				calls += 1;
 				controls?.onResponse?.(
 					new Response(null, {
-						headers: calls === 1 ? { "X-Total-Pages": "2" } : {},
+						headers:
+							calls === 1
+								? { "X-Total-Pages": "2" }
+								: { "X-Total-Pages": "99" },
 					}),
 				);
 				return Array.from({ length: 50 }, (_, index) => ({
@@ -182,7 +224,34 @@ describe("search pagination", () => {
 				calls += 1;
 				controls?.onResponse?.(
 					new Response(null, {
-						headers: calls === 1 ? { "X-Total-Count": "100" } : {},
+						headers:
+							calls === 1
+								? { "X-Total-Count": "100" }
+								: { "X-Total-Count": "999" },
+					}),
+				);
+				return Array.from({ length: 50 }, (_, index) => ({
+					key: `BTB-${index}`,
+				}));
+			},
+			async countIssues() {
+				return 0;
+			},
+		};
+		expect(
+			await searchIssues({ queue: "BTB", limit: 150 }, { config, client }),
+		).toHaveLength(100);
+		expect(calls).toBe(2);
+	});
+
+	test("tightens a pagination bound when a later header is smaller", async () => {
+		let calls = 0;
+		const client: SearchClient = {
+			async searchIssues(_body, controls) {
+				calls += 1;
+				controls?.onResponse?.(
+					new Response(null, {
+						headers: { "X-Total-Pages": calls === 1 ? "3" : "2" },
 					}),
 				);
 				return Array.from({ length: 50 }, (_, index) => ({

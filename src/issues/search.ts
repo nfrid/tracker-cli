@@ -28,7 +28,10 @@ export type SearchInput = {
 	sort?: SearchSort[];
 	fields?: SearchFields;
 	limit?: number;
-	/** Request pagination controls used by the pure builder. */
+};
+
+/** Pagination mechanics accepted only by the pure request builder. */
+export type SearchPagination = {
 	page?: number;
 	perPage?: number;
 };
@@ -79,11 +82,14 @@ export function parseSearchSort(value: string): SearchSort[] {
 /** Build the exact Tracker search request, without performing I/O. */
 export function buildSearchRequest(
 	input: SearchInput = {},
+	pagination: SearchPagination = {},
 ): BuiltSearchRequest {
+	validateSearchInput(input);
+	validatePagination(pagination);
 	const query = buildTql(input);
 	const limit = validateLimit(input.limit);
-	const page = input.page ?? 1;
-	const perPage = input.perPage ?? Math.min(limit, SEARCH_PAGE_SIZE);
+	const page = pagination.page ?? 1;
+	const perPage = pagination.perPage ?? Math.min(limit, SEARCH_PAGE_SIZE);
 	validatePageValue(page, "page");
 	validatePageValue(perPage, "perPage");
 
@@ -105,6 +111,7 @@ export async function searchIssues(
 	input: SearchInput = {},
 	options: SearchOptions = {},
 ): Promise<JsonObject[]> {
+	validateSearchInput(input);
 	const limit = validateLimit(input.limit);
 	const config = resolveSearchConfig(input, options);
 	const client = options.client ?? new TrackerClient(config as TrackerConfig);
@@ -117,15 +124,25 @@ export async function searchIssues(
 
 	while (results.length < limit) {
 		const perPage = Math.min(SEARCH_PAGE_SIZE, limit - results.length);
-		const built = buildSearchRequest({ ...effectiveInput, page, perPage });
+		const built = buildSearchRequest(effectiveInput, { page, perPage });
 		const pageItems = await client.searchIssues(built.body, {
 			...controls,
 			query: built.query,
 			onResponse: composeObservers((response) => {
 				const nextTotalPages = readTotalPages(response.headers);
 				const nextTotalCount = readTotalCount(response.headers);
-				if (nextTotalPages !== undefined) totalPages = nextTotalPages;
-				if (nextTotalCount !== undefined) totalCount = nextTotalCount;
+				if (nextTotalPages !== undefined) {
+					totalPages =
+						totalPages === undefined
+							? nextTotalPages
+							: Math.min(totalPages, nextTotalPages);
+				}
+				if (nextTotalCount !== undefined) {
+					totalCount =
+						totalCount === undefined
+							? nextTotalCount
+							: Math.min(totalCount, nextTotalCount);
+				}
 			}, controls.onResponse),
 		});
 
@@ -144,6 +161,7 @@ export async function countIssues(
 	input: SearchInput = {},
 	options: SearchOptions = {},
 ): Promise<number> {
+	validateSearchInput(input);
 	if (
 		input.fields !== undefined ||
 		input.sort !== undefined ||
@@ -155,13 +173,95 @@ export async function countIssues(
 	const config = resolveSearchConfig(input, options);
 	const client = options.client ?? new TrackerClient(config as TrackerConfig);
 	const controls = mergeRequestControls(options);
-	const built = buildSearchRequest({
-		...applyConfiguredQueue(input, config),
+	const built = buildSearchRequest(applyConfiguredQueue(input, config), {
 		page: 1,
 		perPage: SEARCH_PAGE_SIZE,
 	});
 	const { query: _query, ...countControls } = controls;
 	return client.countIssues({ query: built.body.query }, countControls);
+}
+
+function validateSearchInput(input: unknown): asserts input is SearchInput {
+	if (!isRecord(input)) {
+		throw invalidArgument("Search input must be an object.");
+	}
+	if (Object.hasOwn(input, "page") || Object.hasOwn(input, "perPage")) {
+		throw invalidArgument(
+			"Pagination is only supported by the request builder.",
+		);
+	}
+
+	const stringFields = [
+		["query", input.query],
+		["queue", input.queue],
+		["assignee", input.assignee],
+		["status", input.status],
+		["sprint", input.sprint],
+	] as const;
+	for (const [name, value] of stringFields) {
+		if (value === undefined) continue;
+		if (typeof value !== "string") {
+			throw invalidArgument(`${name} must be a string.`);
+		}
+		if (name === "query") validateRawQuery(value);
+		else validateStructuredValue(value, name);
+	}
+
+	if (input.closed !== undefined && typeof input.closed !== "boolean") {
+		throw invalidArgument("closed must be a boolean.");
+	}
+	validateSort(input.sort);
+	if (input.fields !== undefined) {
+		if (input.fields !== "all" && !Array.isArray(input.fields)) {
+			throw invalidArgument("Fields must be an array or 'all'.");
+		}
+		buildFields(input.fields);
+	}
+	if (input.limit !== undefined) {
+		if (typeof input.limit !== "number") {
+			throw invalidArgument("limit must be a number.");
+		}
+		validateLimit(input.limit);
+	}
+}
+
+function validateSort(sort: unknown): void {
+	if (sort === undefined) return;
+	if (!Array.isArray(sort) || sort.length === 0) {
+		throw invalidArgument("Sort must include at least one field.");
+	}
+	for (const item of sort) {
+		if (!isRecord(item) || typeof item.field !== "string") {
+			throw invalidArgument("Sort contains an invalid field.");
+		}
+		if (item.direction !== "asc" && item.direction !== "desc") {
+			throw invalidArgument("Sort direction must be asc or desc.");
+		}
+		if (!SORT_FIELD_PATTERN.test(item.field)) {
+			throw invalidArgument("Sort contains an invalid field.");
+		}
+	}
+}
+
+function validatePagination(
+	pagination: unknown,
+): asserts pagination is SearchPagination {
+	if (!isRecord(pagination)) {
+		throw invalidArgument("Pagination must be an object.");
+	}
+	if (pagination.page !== undefined && typeof pagination.page !== "number") {
+		throw invalidArgument("page must be a number.");
+	}
+	if (
+		pagination.perPage !== undefined &&
+		typeof pagination.perPage !== "number"
+	) {
+		throw invalidArgument("perPage must be a number.");
+	}
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function buildTql(input: SearchInput): string {
@@ -231,6 +331,9 @@ function validateStructuredValue(
 			);
 		throw invalidArgument(`${label} must not be empty.`);
 	}
+	if (typeof value !== "string") {
+		throw invalidArgument(`${label} must be a string.`);
+	}
 	const trimmed = value.trim();
 	if (trimmed.length === 0 || hasUnsafeString(trimmed)) {
 		throw invalidArgument(`${label} contains an invalid value.`);
@@ -263,6 +366,9 @@ function buildFields(fields: SearchFields | undefined): string | undefined {
 		);
 	}
 	const normalized = fields.map((field) => {
+		if (typeof field !== "string") {
+			throw invalidArgument("Fields must contain only strings.");
+		}
 		const value = validateStructuredValue(field, "field");
 		if (value.includes(","))
 			throw invalidArgument("Fields contain an invalid value.");

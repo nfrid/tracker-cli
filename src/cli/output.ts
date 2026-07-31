@@ -1,4 +1,5 @@
 import type { CommandContext } from "../commands/types.ts";
+import type { Environment } from "../config.ts";
 import { CliError, type CliErrorCode } from "../errors.ts";
 
 export const JSON_SCHEMA_VERSION = 1 as const;
@@ -19,19 +20,24 @@ export type JsonErrorEnvelope = {
 // characters to keep stable output fields intact.
 const SUBSTRING_REDACTION_MIN_LENGTH = 4;
 const LABEL_PATTERN =
-	/((?:token|authorization|credential|secret)(?:\s|[-_])*(?:value)?\s*[:=]\s*)[^\s,}]+/gi;
+	/((?:token|authorization|credential|secret|org|organization|cloud[-_]?org)(?:\s|[-_])*(?:value)?\s*[:=]\s*)[^\s,}]+/gi;
 
 type SecretVariant = {
 	value: string;
 	redactSubstrings: boolean;
 };
 
-function configuredSecretVariants(): SecretVariant[] {
+function configuredSecretVariants(environment?: Environment): SecretVariant[] {
 	const configured = [
 		Bun.env.YANDEX_TRACKER_TOKEN,
 		Bun.env.YANDEX_TRACKER_CLOUD_ORG_ID,
 		Bun.env.YANDEX_TRACKER_ORG_ID,
-	].filter((secret): secret is string => Boolean(secret));
+		environment?.YANDEX_TRACKER_TOKEN,
+		environment?.YANDEX_TRACKER_CLOUD_ORG_ID,
+		environment?.YANDEX_TRACKER_ORG_ID,
+	].filter(
+		(secret): secret is string => typeof secret === "string" && Boolean(secret),
+	);
 	const variants = new Map<string, SecretVariant>();
 
 	for (const secret of configured) {
@@ -73,8 +79,11 @@ function redactString(
 	return result.replace(LABEL_PATTERN, "$1[REDACTED]");
 }
 
-export function redactSecrets(value: unknown): unknown {
-	const variants = configuredSecretVariants();
+export function redactSecrets(
+	value: unknown,
+	environment?: Environment,
+): unknown {
+	const variants = configuredSecretVariants(environment);
 	const active = new WeakSet<object>();
 	function visit(input: unknown): unknown {
 		if (typeof input === "string") return redactString(input, variants);
@@ -115,7 +124,7 @@ export function writeJsonSuccess(context: CommandContext, data: unknown): void {
 	const envelope: JsonSuccessEnvelope = {
 		schemaVersion: JSON_SCHEMA_VERSION,
 		ok: true,
-		data: data === undefined ? null : redactSecrets(data),
+		data: data === undefined ? null : redactSecrets(data, context.config?.env),
 	};
 	context.stdout.write(`${serialize(envelope)}\n`);
 }
@@ -124,7 +133,7 @@ export function writeCommandOutput(
 	data: unknown,
 	json: boolean,
 ): void {
-	const safeData = redactSecrets(data);
+	const safeData = redactSecrets(data, context.config?.env);
 	if (json) {
 		const envelope: JsonSuccessEnvelope = {
 			schemaVersion: JSON_SCHEMA_VERSION,
@@ -145,7 +154,10 @@ export function writeJsonError(
 		ok: false,
 		error: {
 			code: error.code,
-			message: redactString(error.message),
+			message: redactString(
+				error.message,
+				configuredSecretVariants(context.config?.env),
+			),
 		},
 	};
 	context.stdout.write(`${serialize(envelope)}\n`);
