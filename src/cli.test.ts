@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { CommanderError } from "commander";
 import { formatCliError, getCliExitCode, runCli } from "./cli.ts";
 import type { CommandContext } from "./commands/types.ts";
@@ -32,6 +34,120 @@ afterEach(() => {
 });
 
 describe("runCli", () => {
+	test("rejects bare config in both JSON positions without help output", async () => {
+		for (const args of [
+			["--json", "config"],
+			["config", "--json"],
+		]) {
+			const output = createOutput();
+			await expect(runCli(args, output.context)).rejects.toThrow();
+			expect(JSON.parse(output.stdout())).toMatchObject({
+				schemaVersion: 1,
+				ok: false,
+				error: { code: "INVALID_ARGUMENT" },
+			});
+			expect(output.stdout().match(/"schemaVersion"/g)).toHaveLength(1);
+			expect(output.stderr()).toBe("");
+		}
+	});
+
+	test("supports JSON config show and check in global and local positions", async () => {
+		const root = mkdtempSync(
+			join(process.env.TMPDIR ?? "/tmp", "tracker-cli-cli-"),
+		);
+		writeFileSync(join(root, ".tracker.json"), '{"queue":"BTB","boardId":42}');
+		const env = {
+			YANDEX_TRACKER_TOKEN: "test-token",
+			YANDEX_TRACKER_ORG_ID: "org-1",
+		};
+		try {
+			for (const operation of ["show", "check"] as const) {
+				for (const args of [
+					["--json", "config", operation],
+					["config", "--json", operation],
+					["config", operation, "--json"],
+				]) {
+					const output = createOutput();
+					await runCli(args, {
+						...output.context,
+						config: { cwd: root, env },
+					});
+					const document = JSON.parse(output.stdout());
+					expect(document).toMatchObject({
+						schemaVersion: 1,
+						ok: true,
+						data: operation === "check" ? { valid: true } : {},
+					});
+					expect(output.stdout().match(/"schemaVersion"/g)).toHaveLength(1);
+					expect(output.stderr()).toBe("");
+				}
+			}
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("maps invalid CLI config overrides to one JSON argument error", async () => {
+		for (const args of [
+			["--json", "config", "show", "--board-id", "nope"],
+			["config", "--json", "show", "--queue", ""],
+			["config", "show", "--status-map", "not-json", "--json"],
+		]) {
+			const output = createOutput();
+			await expect(
+				runCli(args, {
+					...output.context,
+					config: {
+						env: {
+							YANDEX_TRACKER_TOKEN: "test-token",
+							YANDEX_TRACKER_ORG_ID: "org-1",
+						},
+					},
+				}),
+			).rejects.toThrow();
+			expect(JSON.parse(output.stdout())).toMatchObject({
+				schemaVersion: 1,
+				ok: false,
+				error: { code: "INVALID_ARGUMENT" },
+			});
+			expect(output.stdout().match(/"schemaVersion"/g)).toHaveLength(1);
+			expect(output.stderr()).toBe("");
+		}
+	});
+
+	test("keeps malformed project paths in safe JSON config errors", async () => {
+		const root = mkdtempSync(
+			join(process.env.TMPDIR ?? "/tmp", "tracker-cli-cli-"),
+		);
+		const projectPath = join(root, ".tracker.json");
+		const fileContents = '{"token":"project-secret",';
+		writeFileSync(projectPath, fileContents);
+		try {
+			const output = createOutput();
+			await expect(
+				runCli(["--json", "config", "show"], {
+					...output.context,
+					config: { cwd: root, env: {} },
+				}),
+			).rejects.toThrow();
+			const document = JSON.parse(output.stdout());
+			expect(document).toMatchObject({
+				schemaVersion: 1,
+				ok: false,
+				error: {
+					code: "CONFIG_ERROR",
+					message: expect.stringContaining(projectPath),
+				},
+			});
+			expect(output.stdout()).not.toContain(fileContents);
+			expect(output.stdout()).not.toContain("project-secret");
+			expect(output.stdout().match(/"schemaVersion"/g)).toHaveLength(1);
+			expect(output.stderr()).toBe("");
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
 	test("redacts configured values from human API error details", () => {
 		Bun.env.YANDEX_TRACKER_ORG_ID = "org/one";
 		Bun.env.YANDEX_TRACKER_CLOUD_ORG_ID = "cloud two";

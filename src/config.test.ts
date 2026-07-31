@@ -117,6 +117,22 @@ describe("tracker configuration", () => {
 			}),
 		).toThrow(TrackerConfigError);
 	});
+
+	test("classifies invalid CLI overrides as argument errors", () => {
+		for (const cli of [
+			{ boardId: "nope" },
+			{ queue: "" },
+			{ statusMap: "not-json" },
+		]) {
+			try {
+				resolveTrackerConfig({ cwd: "/tmp", env: {}, cli });
+				throw new Error("expected CLI configuration error");
+			} catch (error) {
+				expect(error).toMatchObject({ code: "INVALID_ARGUMENT" });
+				expect(error).not.toBeInstanceOf(TrackerConfigError);
+			}
+		}
+	});
 });
 
 function makeTempDirectory(): string {

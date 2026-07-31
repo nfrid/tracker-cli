@@ -169,17 +169,17 @@ export async function runCli(
 	try {
 		if (
 			isJsonMode(args) &&
-			!hasCommand(args) &&
 			!args.some(
 				(arg) =>
 					arg === "--help" ||
 					arg === "-h" ||
 					arg === "--version" ||
 					arg === "-v",
-			)
+			) &&
+			(isBareConfigInvocation(args) || !hasCommand(args))
 		) {
 			throw new CliError(
-				"A command is required (issue, attachments, or config)",
+				"A command is required (issue, attachments, or config operation)",
 				1,
 				"INVALID_ARGUMENT",
 			);
@@ -206,30 +206,48 @@ export function isJsonMode(args: string[]): boolean {
 	return args.some((arg) => arg === "--json");
 }
 
-function hasCommand(args: string[]): boolean {
-	const commands = new Set(["issue", "attachments", "config"]);
-	const optionsWithValues = new Set([
-		"--queue",
-		"--board-id",
-		"--status-map",
-		"--fields",
-		"-f",
-		"--dir",
-	]);
+const CLI_OPTIONS_WITH_VALUES = new Set([
+	"--queue",
+	"--board-id",
+	"--status-map",
+	"--fields",
+	"-f",
+	"--dir",
+]);
 
+function hasCommand(args: string[]): boolean {
+	return getPositionalArguments(args).some((arg) =>
+		["issue", "attachments", "config"].includes(arg),
+	);
+}
+
+function isBareConfigInvocation(args: string[]): boolean {
+	const positional = getPositionalArguments(args);
+	return (
+		positional[0] === "config" &&
+		!["show", "check"].includes(positional[1] ?? "")
+	);
+}
+
+function getPositionalArguments(args: string[]): string[] {
+	const positional: string[] = [];
 	for (let index = 0; index < args.length; index += 1) {
 		const arg = args[index];
 		if (arg === undefined) continue;
-		if (optionsWithValues.has(arg)) {
+		if (CLI_OPTIONS_WITH_VALUES.has(arg)) {
 			index += 1;
 			continue;
 		}
-		if ([...optionsWithValues].some((option) => arg.startsWith(`${option}=`))) {
+		if (
+			[...CLI_OPTIONS_WITH_VALUES].some((option) =>
+				arg.startsWith(`${option}=`),
+			)
+		) {
 			continue;
 		}
-		if (commands.has(arg)) return true;
+		if (!arg.startsWith("-")) positional.push(arg);
 	}
-	return false;
+	return positional;
 }
 
 export function formatCliError(error: unknown): string {

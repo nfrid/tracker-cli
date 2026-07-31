@@ -433,6 +433,10 @@ function invalidEnvironment(name: string): TrackerConfigError {
 	return new TrackerConfigError(`Invalid ${name} configuration`);
 }
 
-function invalidCli(name: string): TrackerConfigError {
-	return new TrackerConfigError(`Invalid CLI configuration value for ${name}`);
+function invalidCli(name: string): CliError {
+	return new CliError(
+		`Invalid CLI configuration value for ${name}`,
+		1,
+		"INVALID_ARGUMENT",
+	);
 }
