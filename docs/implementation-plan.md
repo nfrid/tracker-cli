@@ -83,6 +83,8 @@ Compatibility rules:
 
 ### Phase 3: Safe project configuration
 
+Status: complete.
+
 Add a nearest-parent `.tracker.json` for non-secret defaults:
 
 ```json
@@ -99,6 +101,15 @@ Add a nearest-parent `.tracker.json` for non-secret defaults:
 - Resolve values in CLI, environment, project config, default order.
 - Report malformed config with its path instead of treating it as absent.
 - Add `config show --json` with redacted credentials and `config check`.
+
+Acceptance criteria:
+
+- Project configuration is resolved synchronously from the nearest parent only,
+  with strict non-secret schema validation and safe `CONFIG_ERROR` failures.
+- CLI, environment, project, and default values resolve independently for each
+  field; invalid present values never silently fall back.
+- `config show` exposes only sanitized non-secret values and credential status;
+  `config check` validates effective authentication.
 
 ### Phase 4: Search and count
 

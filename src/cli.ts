@@ -2,6 +2,7 @@ import { Command as CommanderCommand, CommanderError, Option } from "commander";
 import { writeCliJsonError } from "./cli/errors.ts";
 import { redactSecrets } from "./cli/output.ts";
 import { attachmentsCommand } from "./commands/attachments.ts";
+import { configCommand } from "./commands/config.ts";
 import { issueCommand } from "./commands/issue.ts";
 import type { CommandContext } from "./commands/types.ts";
 import { CliError } from "./errors.ts";
@@ -32,6 +33,7 @@ function createProgram(context: CommandContext): CommanderCommand {
 	);
 	program.addOption(new Option("--no-color", "disable colored output"));
 	program.addOption(new Option("--json", "write versioned JSON envelopes"));
+	addConfigOptions(program, false);
 
 	program.addHelpText(
 		"after",
@@ -41,6 +43,10 @@ Environment:
   YANDEX_TRACKER_TOKEN        OAuth or IAM token for Yandex Tracker API
   YANDEX_TRACKER_TOKEN_TYPE   Token type: oauth (default) or iam
   YANDEX_TRACKER_CLOUD_ORG_ID Optional cloud organization ID; uses X-Cloud-Org-ID
+  YANDEX_TRACKER_QUEUE        Default Tracker queue (or use --queue)
+  YANDEX_TRACKER_BOARD_ID     Default Tracker board ID (or use --board-id)
+  YANDEX_TRACKER_STATUS_MAP   JSON object of status aliases (or use --status-map)
+  .tracker.json               Nearest-parent non-secret project defaults
 `,
 	);
 
@@ -95,7 +101,62 @@ Environment:
 			},
 		);
 
+	const config = program
+		.command(configCommand.name)
+		.description(configCommand.description);
+	addConfigOptions(config);
+
+	for (const operation of ["show", "check"] as const) {
+		const subcommand = config
+			.command(operation)
+			.description(
+				operation === "show"
+					? "Show sanitized effective configuration."
+					: "Validate project and effective Tracker configuration.",
+			);
+		addConfigOptions(subcommand);
+		subcommand.action((_options, command: CommanderCommand) => {
+			configCommand.run(configArgs(operation, command), context);
+		});
+	}
+
 	return program;
+}
+
+function addConfigOptions(command: CommanderCommand, includeJson = true): void {
+	command.addOption(new Option("--queue <queue>", "default Tracker queue"));
+	command.addOption(
+		new Option("--board-id <boardId>", "default Tracker board ID"),
+	);
+	command.addOption(
+		new Option("--status-map <json>", "JSON object of status aliases"),
+	);
+	if (includeJson) {
+		command.addOption(new Option("--json", "write a versioned JSON envelope"));
+	}
+}
+
+type ConfigCliOptions = {
+	json?: boolean;
+	queue?: string;
+	boardId?: string;
+	statusMap?: string;
+};
+
+function configArgs(
+	operation: "show" | "check",
+	command: CommanderCommand,
+): string[] {
+	const options = command.optsWithGlobals() as ConfigCliOptions;
+	return [
+		operation,
+		...(options.json ? ["--json"] : []),
+		...(options.queue === undefined ? [] : ["--queue", options.queue]),
+		...(options.boardId === undefined ? [] : ["--board-id", options.boardId]),
+		...(options.statusMap === undefined
+			? []
+			: ["--status-map", options.statusMap]),
+	];
 }
 
 export async function runCli(
@@ -108,10 +169,9 @@ export async function runCli(
 	try {
 		if (
 			isJsonMode(args) &&
+			!hasCommand(args) &&
 			!args.some(
 				(arg) =>
-					arg === "issue" ||
-					arg === "attachments" ||
 					arg === "--help" ||
 					arg === "-h" ||
 					arg === "--version" ||
@@ -119,7 +179,7 @@ export async function runCli(
 			)
 		) {
 			throw new CliError(
-				"A command is required (issue or attachments)",
+				"A command is required (issue, attachments, or config)",
 				1,
 				"INVALID_ARGUMENT",
 			);
@@ -144,6 +204,32 @@ export async function runCli(
 
 export function isJsonMode(args: string[]): boolean {
 	return args.some((arg) => arg === "--json");
+}
+
+function hasCommand(args: string[]): boolean {
+	const commands = new Set(["issue", "attachments", "config"]);
+	const optionsWithValues = new Set([
+		"--queue",
+		"--board-id",
+		"--status-map",
+		"--fields",
+		"-f",
+		"--dir",
+	]);
+
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === undefined) continue;
+		if (optionsWithValues.has(arg)) {
+			index += 1;
+			continue;
+		}
+		if ([...optionsWithValues].some((option) => arg.startsWith(`${option}=`))) {
+			continue;
+		}
+		if (commands.has(arg)) return true;
+	}
+	return false;
 }
 
 export function formatCliError(error: unknown): string {

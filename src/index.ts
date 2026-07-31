@@ -20,9 +20,19 @@ export {
 	writeJsonSuccess,
 } from "./cli/output.ts";
 export {
+	type Environment,
 	getTrackerConfig,
+	type ResolvedTrackerConfig,
+	type ResolveTrackerConfigOptions,
+	resolveTrackerConfig,
 	type TrackerAuthType,
+	type TrackerCliConfig,
 	type TrackerConfig,
+	TrackerConfigError,
+	type TrackerConfigSource,
+	type TrackerConfigSources,
+	type TrackerProjectConfig,
+	validateTrackerConfig,
 } from "./config.ts";
 export { loadTrackerEnv } from "./env.ts";
 export { CliError, type CliErrorCode } from "./errors.ts";
