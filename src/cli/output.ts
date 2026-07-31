@@ -1,6 +1,13 @@
-import type { CommandContext } from "../commands/types.ts";
+import type { CommandContext, OutputPreferences } from "../commands/types.ts";
 import type { Environment } from "../config.ts";
 import { CliError, type CliErrorCode } from "../errors.ts";
+import {
+	formatJson,
+	formatPretty,
+	formatTable,
+	resolveColor,
+	resolveOutputFormat,
+} from "./format.ts";
 
 export const JSON_SCHEMA_VERSION = 1 as const;
 export type JsonSuccessEnvelope<T = unknown> = {
@@ -96,11 +103,15 @@ export function redactSecrets(
 		try {
 			if (Array.isArray(input)) return input.map(visit);
 			const result: Record<string, unknown> = {};
-			for (const [key, item] of Object.entries(input)) {
+			for (const key of Object.keys(input)) {
+				const descriptor = Object.getOwnPropertyDescriptor(input, key);
 				Object.defineProperty(result, key, {
 					configurable: true,
 					enumerable: true,
-					value: visit(item),
+					value:
+						descriptor && "value" in descriptor
+							? visit(descriptor.value)
+							: null,
 					writable: true,
 				});
 			}
@@ -128,6 +139,37 @@ export function writeJsonSuccess(context: CommandContext, data: unknown): void {
 	};
 	context.stdout.write(`${serialize(envelope)}\n`);
 }
+function defaultOutputPreferences(context: CommandContext): {
+	format: OutputPreferences["format"];
+	explicitFormat: boolean;
+	color: NonNullable<OutputPreferences["color"]>;
+	isTTY: boolean;
+} {
+	const output = context.output ?? context.outputPreferences;
+	return {
+		format: output?.format ?? "auto",
+		explicitFormat:
+			output?.explicitFormat ??
+			output?.formatExplicit ??
+			output?.explicit ??
+			false,
+		color: output?.color ?? output?.colorMode ?? "auto",
+		isTTY: output?.isTTY ?? context.stdout.isTTY === true,
+	};
+}
+
+/** True when the legacy no-attachment text contract still applies. */
+export function isDefaultRawOutput(
+	context: CommandContext,
+	json: boolean,
+): boolean {
+	if (json) return false;
+	const output = defaultOutputPreferences(context);
+	return (
+		output.format === "auto" && !output.explicitFormat && output.isTTY === false
+	);
+}
+
 export function writeCommandOutput(
 	context: CommandContext,
 	data: unknown,
@@ -143,7 +185,17 @@ export function writeCommandOutput(
 		context.stdout.write(`${serialize(envelope)}\n`);
 		return;
 	}
-	context.stdout.write(`${serialize(safeData)}\n`);
+
+	const output = defaultOutputPreferences(context);
+	const format = resolveOutputFormat(output.format, safeData, output.isTTY);
+	const color = resolveColor(output.color, format, output.isTTY);
+	const document =
+		format === "json"
+			? formatJson(safeData)
+			: format === "pretty"
+				? formatPretty(safeData, { color })
+				: formatTable(safeData, { color });
+	context.stdout.write(document);
 }
 export function writeJsonError(
 	context: CommandContext,

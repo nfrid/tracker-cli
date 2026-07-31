@@ -11,6 +11,19 @@ export {
 	toJsonError,
 } from "./cli/errors.ts";
 export {
+	type ColorMode,
+	type FormatOptions,
+	formatJson,
+	formatPretty,
+	formatTable,
+	isOutputFormat,
+	normalizeFormatValue,
+	type OutputFormat,
+	resolveColor,
+	resolveFormat,
+	resolveOutputFormat,
+} from "./cli/format.ts";
+export {
 	JSON_SCHEMA_VERSION,
 	type JsonErrorCode,
 	type JsonErrorEnvelope,

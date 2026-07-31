@@ -7,6 +7,7 @@ import {
 	getCliExitCode,
 	isJsonMode,
 	runCli,
+	validateOutputOptions,
 } from "./cli.ts";
 import type { CommandContext } from "./commands/types.ts";
 import { loadTrackerEnv } from "./env.ts";
@@ -25,6 +26,16 @@ export async function main(
 ): Promise<number> {
 	const json = isJsonMode(args);
 	try {
+		validateOutputOptions(args);
+	} catch (error) {
+		if (json) writeCliJsonError(streams, error);
+		else
+			streams.stderr.write(
+				`${formatCliError(error, cliErrorOptions(args, streams))}\n`,
+			);
+		return getCliExitCode(error);
+	}
+	try {
 		if (!isUpdateDryRun(args)) await loadEnv();
 	} catch (error) {
 		const configError = new CliError(
@@ -33,20 +44,56 @@ export async function main(
 			"CONFIG_ERROR",
 		);
 		if (json) writeCliJsonError(streams, configError);
-		else streams.stderr.write(`${formatCliError(error)}\n`);
+		else
+			streams.stderr.write(
+				`${formatCliError(error, cliErrorOptions(args, streams))}\n`,
+			);
 		return getCliExitCode(configError);
 	}
 	try {
 		await run(args, streams);
 		return 0;
 	} catch (error) {
-		if (!json) streams.stderr.write(`${formatCliError(error)}\n`);
+		if (!json)
+			streams.stderr.write(
+				`${formatCliError(error, cliErrorOptions(args, streams))}\n`,
+			);
 		return getCliExitCode(error);
 	}
 }
 
 export function isUpdateDryRun(args: string[]): boolean {
 	return getCliCommand(args) === "update" && args.includes("--dry-run");
+}
+
+function cliErrorOptions(
+	args: string[],
+	streams: CommandContext,
+): Parameters<typeof formatCliError>[1] {
+	const formatArg = args.find(
+		(arg) => arg === "--format" || arg.startsWith("--format="),
+	);
+	const format =
+		formatArg === undefined
+			? undefined
+			: formatArg === "--format"
+				? args[args.indexOf(formatArg) + 1]
+				: formatArg.slice("--format=".length);
+	return {
+		isTTY: streams.stderr.isTTY === true,
+		color: args.includes("--color")
+			? "always"
+			: args.includes("--no-color")
+				? "never"
+				: "auto",
+		format:
+			format === "json" ||
+			format === "pretty" ||
+			format === "table" ||
+			format === "auto"
+				? format
+				: undefined,
+	};
 }
 
 if (import.meta.main) process.exit(await main(Bun.argv.slice(2)));

@@ -1,5 +1,5 @@
 import { downloadIssueAttachments } from "../attachments/download.ts";
-import { writeCommandOutput } from "../cli/output.ts";
+import { isDefaultRawOutput, writeCommandOutput } from "../cli/output.ts";
 import { CliError } from "../errors.ts";
 import type { Command } from "./types.ts";
 
@@ -12,7 +12,7 @@ export const attachmentsCommand: Command = {
 		const { issueKey, dir, json } = parseAttachmentsArgs(args);
 		const result = await downloadIssueAttachments(issueKey, { dir });
 
-		if (!result && !json) {
+		if (!result && isDefaultRawOutput(context, json)) {
 			context.stdout.write("No attachment links found.\n");
 			return;
 		}
