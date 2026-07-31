@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { type Command as CommanderCommand, Option } from "commander";
 import { writeCommandOutput } from "../cli/output.ts";
 import { addResourceOutputOptions } from "../cli/register.ts";
@@ -22,6 +21,7 @@ import {
 	normalizeWorklogDuration,
 	normalizeWorklogLimit,
 	normalizeWorklogStart,
+	readWorklogCommentFile,
 	searchWorklogs,
 } from "../worklogs/index.ts";
 import type { Command, CommandContext } from "./types.ts";
@@ -584,21 +584,6 @@ function parseMutationArgs(
 		dryRun,
 		json,
 	};
-}
-
-function readWorklogCommentFile(path: string): string {
-	try {
-		return new TextDecoder("utf-8", {
-			fatal: true,
-			ignoreBOM: true,
-		}).decode(readFileSync(path));
-	} catch {
-		throw new CliError(
-			"Unable to read worklog comment file.",
-			1,
-			"INVALID_ARGUMENT",
-		);
-	}
 }
 
 function mutationCommanderArgs(

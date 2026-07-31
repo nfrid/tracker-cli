@@ -380,7 +380,7 @@ function normalizeInjectedClient(value: unknown): AttachmentsRequestClient {
 
 function findDataProperty(value: object, key: string): unknown {
 	let current: object | null = value;
-	while (current !== null) {
+	while (current !== null && current !== Object.prototype) {
 		const descriptor = Object.getOwnPropertyDescriptor(current, key);
 		if (descriptor) {
 			if (descriptor.get || descriptor.set) throw invalidClient();

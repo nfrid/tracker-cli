@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import {
 	type CliRunner,
 	isCommentsMutationDryRun,
@@ -35,6 +37,110 @@ describe("bin JSON and human error routing", () => {
 				ok: false,
 				error: { code: "INVALID_ARGUMENT" },
 			});
+		}
+	});
+
+	test("preflights worklog comment files safely before env loading", async () => {
+		const directory = await mkdtemp("/tmp/tracker-bin-worklogs-");
+		try {
+			const valid = join(directory, "valid.txt");
+			const empty = join(directory, "empty.txt");
+			const control = join(directory, "control.txt");
+			const invalid = join(directory, "invalid.txt");
+			await writeFile(valid, "line\n😀\n", "utf8");
+			await writeFile(empty, "", "utf8");
+			await writeFile(control, Buffer.from([0x61, 0x00]));
+			await writeFile(invalid, Buffer.from([0xc3, 0x28]));
+			for (const file of [
+				join(directory, "missing.txt"),
+				directory,
+				invalid,
+				control,
+			]) {
+				let loads = 0;
+				let runs = 0;
+				const result = await runMain(
+					[
+						"--json",
+						"worklogs",
+						"add",
+						"I",
+						"--start",
+						"2024-01-01T00:00:00Z",
+						"--duration",
+						"PT1H",
+						"--comment-file",
+						file,
+						"--dry-run",
+					],
+					async () => {
+						loads += 1;
+					},
+					async () => {
+						runs += 1;
+					},
+				);
+				expect(result.exitCode).not.toBe(0);
+				expect(loads).toBe(0);
+				expect(runs).toBe(0);
+				expect(JSON.parse(result.stdout)).toMatchObject({
+					error: { code: "INVALID_ARGUMENT" },
+				});
+				expect(result.stdout).not.toContain(directory);
+			}
+			for (const [file, body] of [
+				[valid, "line\n😀\n"],
+				[empty, ""],
+			] as const) {
+				const result = await runMain(
+					[
+						"--json",
+						"worklogs",
+						"add",
+						"I",
+						"--start",
+						"2024-01-01T00:00:00Z",
+						"--duration",
+						"PT1H",
+						"--comment-file",
+						file,
+						"--dry-run",
+					],
+					async () => {
+						throw new Error("dry-run must not load env");
+					},
+					async (args, streams) => runCli(args, streams),
+				);
+				expect(result.exitCode).toBe(0);
+				expect(JSON.parse(result.stdout).data.body.comment).toBe(body);
+			}
+			let loads = 0;
+			let runs = 0;
+			const live = await runMain(
+				[
+					"--json",
+					"worklogs",
+					"add",
+					"I",
+					"--start",
+					"2024-01-01T00:00:00Z",
+					"--duration",
+					"PT1H",
+					"--comment-file",
+					valid,
+				],
+				async () => {
+					loads += 1;
+				},
+				async () => {
+					runs += 1;
+				},
+			);
+			expect(live.exitCode).toBe(0);
+			expect(loads).toBe(1);
+			expect(runs).toBe(1);
+		} finally {
+			await rm(directory, { recursive: true, force: true });
 		}
 	});
 

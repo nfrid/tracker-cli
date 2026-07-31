@@ -14,6 +14,63 @@ const responseWorklog = {
 };
 
 describe("worklog service adapter", () => {
+	test("supports own and class-prototype clients but not Object.prototype pollution", async () => {
+		const originalRequest = Object.getOwnPropertyDescriptor(
+			Object.prototype,
+			"request",
+		);
+		const originalBaseUrl = Object.getOwnPropertyDescriptor(
+			Object.prototype,
+			"baseUrl",
+		);
+		let calls = 0;
+		class Client {
+			baseUrl = "https://tracker.test/v3";
+			async request() {
+				calls += 1;
+				return [responseWorklog];
+			}
+		}
+		try {
+			await expect(
+				listWorklogs("I", {
+					client: { request: async () => [responseWorklog] } as never,
+					limit: 1,
+				}),
+			).resolves.toHaveLength(1);
+			await expect(
+				listWorklogs("I", { client: new Client() as never, limit: 1 }),
+			).resolves.toHaveLength(1);
+			Object.defineProperty(Object.prototype, "request", {
+				value: async () => {
+					calls += 1;
+					return [responseWorklog];
+				},
+				configurable: true,
+			});
+			Object.defineProperty(Object.prototype, "baseUrl", {
+				value: "https://polluted.invalid",
+				configurable: true,
+			});
+			await expect(
+				listWorklogs("I", { client: {} as never, limit: 1 }),
+			).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+			expect(calls).toBe(1);
+		} finally {
+			const polluted = Object.prototype as Record<string, unknown>;
+			if (originalRequest === undefined) delete polluted.request;
+			else Object.defineProperty(polluted, "request", originalRequest);
+			if (originalBaseUrl === undefined) delete polluted.baseUrl;
+			else Object.defineProperty(polluted, "baseUrl", originalBaseUrl);
+		}
+		expect(
+			Object.getOwnPropertyDescriptor(Object.prototype, "request"),
+		).toEqual(originalRequest);
+		expect(
+			Object.getOwnPropertyDescriptor(Object.prototype, "baseUrl"),
+		).toEqual(originalBaseUrl);
+	});
+
 	test("uses one request, caps reads, and marks search as safe", async () => {
 		const calls: Array<{ path: string; options: Record<string, unknown> }> = [];
 		const client = {
