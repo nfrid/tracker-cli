@@ -3,6 +3,7 @@ import { writeCliJsonError } from "./cli/errors.ts";
 import { redactSecrets } from "./cli/output.ts";
 import { attachmentsCommand } from "./commands/attachments.ts";
 import { configCommand } from "./commands/config.ts";
+import { createCommand } from "./commands/create.ts";
 import { issueCommand } from "./commands/issue.ts";
 import { searchCommand } from "./commands/search.ts";
 import type { CommandContext } from "./commands/types.ts";
@@ -77,6 +78,60 @@ Environment:
 					],
 					context,
 				);
+			},
+		);
+
+	program
+		.command(createCommand.name)
+		.description(createCommand.description)
+		.option("--summary <text>", "issue summary")
+		.option("--description <text>", "issue description")
+		.option(
+			"--description-file <path>",
+			"read the issue description from a UTF-8 file",
+		)
+		.option("--queue <key>", "Tracker queue")
+		.option("--type <key>", "issue type")
+		.option("--priority <key>", "issue priority")
+		.option("--assignee <login>", "issue assignee")
+		.option("--parent <issue-key>", "parent issue key")
+		.option("--sprint <key>", "issue sprint")
+		.option(
+			"--tag <tag>",
+			"repeatable issue tag",
+			(value: string, previous: string[] = []) => [...previous, value],
+			[],
+		)
+		.option(
+			"--field <key=value|key:=json>",
+			"repeatable generic issue field",
+			(value: string, previous: string[] = []) => [...previous, value],
+			[],
+		)
+		.option("--dry-run", "print the request without contacting Tracker")
+		.option("--json", "write a versioned JSON envelope")
+		.action(
+			async (options: {
+				summary?: string;
+				description?: string;
+				descriptionFile?: string;
+				queue?: string;
+				type?: string;
+				priority?: string;
+				assignee?: string;
+				parent?: string;
+				sprint?: string;
+				tag?: string[];
+				field?: string[];
+				dryRun?: boolean;
+				json?: boolean;
+			}) => {
+				const globalOptions = program.opts() as {
+					json?: boolean;
+					queue?: string;
+				};
+				const args = createCommandArgs(options, globalOptions);
+				await createCommand.run(args, context);
 			},
 		);
 
@@ -159,6 +214,46 @@ Environment:
 	}
 
 	return program;
+}
+
+function createCommandArgs(
+	options: {
+		summary?: string;
+		description?: string;
+		descriptionFile?: string;
+		queue?: string;
+		type?: string;
+		priority?: string;
+		assignee?: string;
+		parent?: string;
+		sprint?: string;
+		tag?: string[];
+		field?: string[];
+		dryRun?: boolean;
+		json?: boolean;
+	},
+	globalOptions: { json?: boolean; queue?: string },
+): string[] {
+	const args: string[] = [];
+	const values: Array<[string, string | undefined]> = [
+		["summary", options.summary],
+		["description", options.description],
+		["description-file", options.descriptionFile],
+		["queue", options.queue ?? globalOptions.queue],
+		["type", options.type],
+		["priority", options.priority],
+		["assignee", options.assignee],
+		["parent", options.parent],
+		["sprint", options.sprint],
+	];
+	for (const [name, value] of values) {
+		if (value !== undefined) args.push(`--${name}`, value);
+	}
+	for (const tag of options.tag ?? []) args.push("--tag", tag);
+	for (const field of options.field ?? []) args.push("--field", field);
+	if (options.dryRun) args.push("--dry-run");
+	if (options.json || globalOptions.json) args.push("--json");
+	return args;
 }
 
 function searchCommandArgs(
@@ -293,11 +388,19 @@ const CLI_OPTIONS_WITH_VALUES = new Set([
 	"--sprint",
 	"--sort",
 	"--limit",
+	"--summary",
+	"--description",
+	"--description-file",
+	"--type",
+	"--priority",
+	"--parent",
+	"--tag",
+	"--field",
 ]);
 
 function hasCommand(args: string[]): boolean {
 	return getPositionalArguments(args).some((arg) =>
-		["issue", "attachments", "search", "config"].includes(arg),
+		["issue", "attachments", "search", "create", "config"].includes(arg),
 	);
 }
 

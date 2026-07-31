@@ -134,6 +134,8 @@ issues, sorting, fields, and limit.
 
 ### Phase 5: Create
 
+Status: complete.
+
 Add typed flags for summary, description, queue, type, priority, assignee,
 parent, sprint, and tags, plus:
 
