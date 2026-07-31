@@ -22,12 +22,12 @@ export const checklistMutationResponseSchema = z
 			!(
 				typeof id === "string" ||
 				(typeof id === "number" && Number.isFinite(id))
-			) &&
-			!(typeof key === "string")
+			) ||
+			typeof key !== "string"
 		) {
 			context.addIssue({
 				code: "custom",
-				message: "Checklist mutation response must contain id or key.",
+				message: "Checklist mutation response must contain id and key.",
 				path: [],
 			});
 		}

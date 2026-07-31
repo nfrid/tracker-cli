@@ -258,8 +258,10 @@ Status: complete.
 
 Add checklist list, add, edit, item delete, and confirmed clear against the
 official v3 `checklistItems` endpoints. Items require `id`, `text`, and
-`checked`; unknown JSON fields are preserved recursively. List reads are bounded
-at 1,000 items. Add, delete, and clear are single non-retried mutations.
+`checked`; unknown JSON fields are preserved recursively. List reads use the
+exact collection path without an invented pagination query, then apply the
+local limit and cap the single response at 1,000 items. Add, delete, and clear
+are single non-retried mutations.
 
 Checklist edit is deliberately a GET followed by one PATCH. The PATCH body is
 **the complete checklist item array**, even though the target item ID is also

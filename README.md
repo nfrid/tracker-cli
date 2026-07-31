@@ -248,8 +248,11 @@ unresolved issues; use `query` for raw TQL and `closed: true` for resolved
 issues. `formatIssue` applies the CLI's human-oriented shaping. `downloadIssueAttachments` mirrors `attachments`. The
 CLI bin remains available for direct and agent workflows.
 
-Checklist item deadlines require an exact calendar datetime with a timezone and
-one of `date` or `quarter`; the spelling is preserved. Checklist edits use a
+Checklist list requests use the exact collection path without invented pagination
+query parameters; the client validates one response, applies the requested local
+limit, and caps reads at 1,000. Checklist item deadlines require an exact calendar
+datetime with a timezone and one of `date` or `quarter`; the spelling is preserved.
+Checklist edits use a
 read-then-replace PATCH whose body must contain every checklist item, preserving
 unknown fields and order. This necessarily has a concurrent-edit race between
 the GET and PATCH. `checklist edit --dry-run` therefore prints the GET and an

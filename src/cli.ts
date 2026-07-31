@@ -15,6 +15,7 @@ import {
 import {
 	checklistCommand,
 	registerChecklistCommands,
+	validateChecklistCliArgs,
 } from "./commands/checklist.ts";
 import {
 	commentsCommand,
@@ -558,7 +559,10 @@ export async function runCli(
 ): Promise<void> {
 	try {
 		validateOutputOptions(args);
-		if (!isHelpOrVersion(args)) validateAttachmentCliArgs(args);
+		if (!isHelpOrVersion(args)) {
+			validateAttachmentCliArgs(args);
+			validateChecklistCliArgs(args);
+		}
 		const output = resolveOutputPreferences(args, context);
 		const resolvedContext: CommandContext = { ...context, output };
 		if (

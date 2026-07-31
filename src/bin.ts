@@ -119,6 +119,7 @@ export const RESOURCE_MUTATION_TABLE = {
 	comments: new Set(["add", "edit", "delete"]),
 	attachments: new Set(["upload", "upload-temp", "delete"]),
 	worklogs: new Set(["add", "edit", "delete"]),
+	checklist: new Set(["add", "edit", "delete", "clear"]),
 } as const;
 
 /** Reject malformed or unconfirmed mutations before .env loading or handlers. */

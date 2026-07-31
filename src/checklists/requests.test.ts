@@ -6,19 +6,15 @@ import {
 	buildEditChecklistItemRequest,
 	buildEditChecklistPlan,
 	buildListChecklistItemsRequest,
-	normalizeChecklistDate,
 } from "./index.ts";
+import { normalizeChecklistDate } from "./requests.ts";
 
 describe("checklist request builders", () => {
 	test("builds exact official v3 paths, body, and bounds", () => {
 		expect(buildListChecklistItemsRequest("Q/1")).toEqual({
 			method: "GET",
 			path: "/issues/Q%2F1/checklistItems",
-			query: { perPage: 100 },
 		});
-		expect(
-			buildListChecklistItemsRequest("Q-1", { limit: 1000 }).query,
-		).toEqual({ perPage: 1000 });
 		expect(
 			buildAddChecklistItemRequest("Q-1", {
 				text: "a\tb\nc\r",

@@ -15,8 +15,8 @@ import {
 	deleteChecklistItem,
 	editChecklistItem,
 	listChecklistItems,
-	normalizeChecklistLimit,
 } from "../checklists/index.ts";
+import { normalizeChecklistLimit } from "../checklists/requests.ts";
 import { writeCommandOutput } from "../cli/output.ts";
 import { addResourceOutputOptions } from "../cli/register.ts";
 import { resolveTrackerConfig, validateTrackerConfig } from "../config.ts";
@@ -228,15 +228,13 @@ export function validateChecklistCliArgs(args: string[]): void {
 	const commandIndex = args.indexOf("checklist");
 	if (commandIndex < 0) return;
 	const rest = args.slice(commandIndex + 1);
-	const operation = rest.find(
-		(arg) => !arg.startsWith("-") && arg !== "checklist",
-	);
-	if (operation === undefined) return;
-	const opIndex = rest.indexOf(operation);
+	const located = findChecklistOperation(rest);
+	if (located === undefined) return;
+	const [operation, opIndex] = located;
 	const operationArgs = rest.slice(opIndex + 1);
 	if (operation === "list") {
 		const parsed = parseChecklistListArgs(operationArgs);
-		buildListChecklistItemsRequest(parsed.issue, { limit: parsed.limit });
+		buildListChecklistItemsRequest(parsed.issue);
 		return;
 	}
 	if (operation === "add") {
@@ -466,6 +464,7 @@ export function parseChecklistDeleteArgs(
 			positional[2] as string,
 			"checklist delete <issue> <item-id> [options]",
 		);
+	if (!confirm && !dryRun) throw liveConfirm("deletion");
 	return { issue: positional[0], itemId: positional[1], confirm, dryRun, json };
 }
 
@@ -505,12 +504,13 @@ export function parseChecklistClearArgs(args: string[]): ParsedChecklistClear {
 	}
 	if (issue === undefined)
 		throw missing("issue", "checklist clear <issue> [options]");
+	if (!confirm && !dryRun) throw liveConfirm("clear");
 	return { issue, confirm, dryRun, json };
 }
 
 async function runList(args: string[], context: CommandContext): Promise<void> {
 	const parsed = parseChecklistListArgs(args);
-	buildListChecklistItemsRequest(parsed.issue, { limit: parsed.limit });
+	buildListChecklistItemsRequest(parsed.issue);
 	const config = validateTrackerConfig(
 		resolveTrackerConfig(context.config).config,
 	);
@@ -606,6 +606,70 @@ async function runClear(
 		await clearChecklist(parsed.issue, { config }),
 		parsed.json,
 	);
+}
+
+const CHECKLIST_DISCOVERY_VALUE_OPTIONS = new Set([
+	"--format",
+	"--queue",
+	"--board-id",
+	"--status-map",
+	"--fields",
+	"-f",
+	"--dir",
+	"--query",
+	"--status",
+	"--sprint",
+	"--sort",
+	"--summary",
+	"--description",
+	"--description-file",
+	"--type",
+	"--priority",
+	"--parent",
+	"--tag",
+	"--field",
+	"--unset",
+	"--resolution",
+	"--expand",
+	"--id",
+	"--markup-type",
+	"--attachment-id",
+	"--file",
+	"--filename",
+	"--created-by",
+	"--from",
+	"--to",
+	"--start",
+	"--duration",
+	"--comment",
+	"--comment-file",
+	"--relationship",
+	"--linked-issue",
+	"--limit",
+	"--text",
+	"--text-file",
+	"--assignee",
+	"--deadline",
+	"--deadline-type",
+	"--description",
+]);
+
+function findChecklistOperation(args: string[]): [string, number] | undefined {
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === undefined) continue;
+		if (CHECKLIST_DISCOVERY_VALUE_OPTIONS.has(arg)) {
+			index += 1;
+			continue;
+		}
+		if (arg.startsWith("--")) {
+			const name = arg.slice(0, arg.indexOf("="));
+			if (CHECKLIST_DISCOVERY_VALUE_OPTIONS.has(name)) continue;
+			continue;
+		}
+		return [arg, index];
+	}
+	return undefined;
 }
 
 function addMutationOptions(command: CommanderCommand): void {
@@ -711,7 +775,7 @@ function readOption(
 }
 function requireValue(args: string[], index: number, option: string): string {
 	const value = args[index];
-	if (value === undefined)
+	if (value === undefined || value.startsWith("--"))
 		throw new CliError(`Missing value for ${option}.`, 1, "INVALID_ARGUMENT");
 	return value;
 }

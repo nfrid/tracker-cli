@@ -25,7 +25,6 @@ export type EditChecklistItemInput = Partial<ChecklistItemInput>;
 export type BuiltListChecklistItemsRequest = {
 	method: "GET";
 	path: `/issues/${string}/checklistItems`;
-	query: { perPage: number };
 };
 export type BuiltAddChecklistItemRequest = {
 	method: "POST";

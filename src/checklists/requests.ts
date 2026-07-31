@@ -24,18 +24,11 @@ const DATE_TIME_WITHOUT_SECONDS =
 
 export function buildListChecklistItemsRequest(
 	issue: string,
-	input: { limit?: number } = {},
 ): BuiltListChecklistItemsRequest {
 	const normalizedIssue = normalizeIssue(issue);
-	assertPlainDataRecord(input, "Checklist list options");
-	rejectUnknownKeys(input, ["limit"], "Checklist list options");
-	const limit = readData(input, "limit");
 	return {
 		method: "GET",
 		path: `/issues/${encodeOpaqueIdentifier(normalizedIssue)}/checklistItems`,
-		query: {
-			perPage: normalizeChecklistLimit(limit.present ? limit.value : undefined),
-		},
 	};
 }
 
@@ -124,9 +117,7 @@ export function buildEditChecklistPlan(
 	) as EditChecklistItemInput;
 	return {
 		operation: "edit",
-		get: buildListChecklistItemsRequest(normalizedIssue, {
-			limit: MAX_CHECKLIST_LIMIT,
-		}),
+		get: buildListChecklistItemsRequest(normalizedIssue),
 		patch: {
 			method: "PATCH",
 			path: `/issues/${encodeOpaqueIdentifier(normalizedIssue)}/checklistItems/${encodeOpaqueIdentifier(normalizedItemId)}`,
@@ -245,13 +236,21 @@ function cloneAndValidateSnapshot(snapshot: unknown): ChecklistItem[] {
 			typeof item.id !== "string" ||
 			typeof item.text !== "string" ||
 			typeof item.checked !== "boolean"
-		) {
-			throw invalid(
-				"Checklist snapshot items require string id/text and boolean checked.",
-			);
+		)
+			throw invalid("Checklist snapshot items are invalid.");
+		let id: string;
+		try {
+			id = normalizeOpaqueIdentifier(item.id);
+		} catch {
+			throw invalid("Checklist snapshot contains an invalid item ID.");
 		}
-		if (ids.has(item.id)) throw invalid("Checklist item IDs must be unique.");
-		ids.add(item.id);
+		try {
+			normalizeChecklistText(item.text);
+		} catch {
+			throw invalid("Checklist snapshot contains invalid item text.");
+		}
+		if (ids.has(id)) throw invalid("Checklist item IDs must be unique.");
+		ids.add(id);
 		result.push(item as ChecklistItem);
 	}
 	return result;
@@ -349,7 +348,11 @@ function normalizeSafeNonEmptyString(value: unknown, label: string): string {
 	return value;
 }
 function normalizeIssue(value: unknown): string {
-	return normalizeOpaqueIdentifier(value);
+	try {
+		return normalizeOpaqueIdentifier(value);
+	} catch {
+		throw invalid("Checklist identifier is invalid.");
+	}
 }
 function isRecord(value: unknown): value is Record<string, unknown> {
 	if (value === null || typeof value !== "object" || Array.isArray(value))

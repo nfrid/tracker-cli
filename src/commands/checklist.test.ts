@@ -46,7 +46,7 @@ describe("checklist CLI", () => {
 		expect(() =>
 			parseChecklistMutationArgs(["Q-1", "--checked", "--unchecked"], "add"),
 		).toThrow(/exclusive/);
-		expect(parseChecklistDeleteArgs(["Q-1", "item"]).confirm).toBe(false);
+		expect(() => parseChecklistDeleteArgs(["Q-1", "item"])).toThrow(/confirm/);
 		expect(() =>
 			validateChecklistCliArgs(["checklist", "delete", "Q-1", "item"]),
 		).toThrow(/confirm/);

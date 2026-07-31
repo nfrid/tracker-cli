@@ -55,17 +55,17 @@ describe("checklist service adapter", () => {
 		expect(calls.map((call) => [call.method, call.url, call.body])).toEqual([
 			[
 				"GET",
-				"https://tracker.example/v3/issues/Q%2F1/checklistItems?perPage=10",
+				"https://tracker.example/v3/issues/Q%2F1/checklistItems",
 				undefined,
 			],
 			[
 				"GET",
-				"https://tracker.example/v3/issues/Q%2F1/checklistItems?perPage=10",
+				"https://tracker.example/v3/issues/Q%2F1/checklistItems",
 				undefined,
 			],
 			[
 				"GET",
-				"https://tracker.example/v3/issues/Q%2F1/checklistItems?perPage=1000",
+				"https://tracker.example/v3/issues/Q%2F1/checklistItems",
 				undefined,
 			],
 			[
