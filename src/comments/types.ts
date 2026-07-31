@@ -45,12 +45,12 @@ export type BuiltAddCommentRequest = {
 };
 export type BuiltEditCommentRequest = {
 	method: "PATCH";
-	path: `/comments/${string}`;
+	path: `/issues/${string}/comments/${string}`;
 	body: JsonObject;
 };
 export type BuiltDeleteCommentRequest = {
 	method: "DELETE";
-	path: `/comments/${string}`;
+	path: `/issues/${string}/comments/${string}`;
 };
 
 /** A small adapter around the shared request primitive, easy to mock in tests. */

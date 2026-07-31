@@ -466,23 +466,58 @@ function validateEncodedPath(
 	}
 
 	for (const segment of path.split("/")) {
-		let decoded: string;
+		validateEncodedSegment(segment, allowEncodedPathSeparators);
+	}
+}
+
+function validateEncodedSegment(
+	segment: string,
+	allowEncodedPathSeparators: boolean,
+): void {
+	let decoded = segment;
+	for (let depth = 0; depth < 8; depth += 1) {
+		let next: string;
 		try {
-			decoded = decodeURIComponent(segment);
+			next = decodeURIComponent(decoded);
 		} catch {
 			throw new TrackerPaginationError("Malformed percent encoding in path");
 		}
-		if (
-			decoded === "." ||
-			decoded === ".." ||
-			(!allowEncodedPathSeparators && decoded.includes("/")) ||
-			decoded.includes("\\")
-		) {
+		if (next === decoded) break;
+		decoded = next;
+		if (hasUnsafeDecodedSegment(decoded, allowEncodedPathSeparators)) {
 			throw new TrackerPaginationError(
 				"Tracker path contains an unsafe encoded segment",
 			);
 		}
 	}
+
+	// Do not let an arbitrarily nested %25 encoding hide a traversal token from
+	// the bounded decoder. Such a token is rejected rather than fetched.
+	if (/%(?:25)*(?:2e|2f|5c)/i.test(decoded)) {
+		throw new TrackerPaginationError(
+			"Tracker path contains an unsafe encoded segment",
+		);
+	}
+	if (hasUnsafeDecodedSegment(decoded, allowEncodedPathSeparators)) {
+		throw new TrackerPaginationError(
+			"Tracker path contains an unsafe encoded segment",
+		);
+	}
+}
+
+function hasUnsafeDecodedSegment(
+	decoded: string,
+	allowEncodedPathSeparators: boolean,
+): boolean {
+	if (decoded.includes("\\")) return true;
+	if (!allowEncodedPathSeparators && decoded.includes("/")) return true;
+	if (decoded === "." || decoded === "..") return true;
+	if (allowEncodedPathSeparators) {
+		if (decoded.split("/").some((part) => part === "." || part === "..")) {
+			return true;
+		}
+	}
+	return false;
 }
 
 function extractRawPath(reference: string): string {

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { runCli } from "../cli.ts";
 import {
 	buildAddCommentRequest,
+	buildDeleteCommentRequest,
 	buildEditCommentRequest,
 	buildListCommentsRequest,
 } from "../comments/requests.ts";
@@ -62,10 +63,14 @@ describe("comments command", () => {
 				markupType: "markdown",
 			},
 		});
-		expect(buildEditCommentRequest("C/1", { text: "x" })).toEqual({
+		expect(buildEditCommentRequest("I/1", "C/1", { text: "x" })).toEqual({
 			method: "PATCH",
-			path: "/comments/C%2F1",
+			path: "/issues/I%2F1/comments/C%2F1",
 			body: { text: "x" },
+		});
+		expect(buildDeleteCommentRequest("I/1", "C/1")).toEqual({
+			method: "DELETE",
+			path: "/issues/I%2F1/comments/C%2F1",
 		});
 	});
 
@@ -117,11 +122,74 @@ describe("comments command", () => {
 		});
 	});
 
+	test("runs live operations with injected config and mocked fetch", async () => {
+		const originalFetch = globalThis.fetch;
+		const calls: Array<{ url: string; method: string }> = [];
+		globalThis.fetch = (async (
+			input: string | URL | Request,
+			init: RequestInit | undefined,
+		) => {
+			calls.push({ url: String(input), method: String(init?.method) });
+			if (init?.method === "GET") {
+				return new Response(JSON.stringify([{ id: "C", text: "listed" }]), {
+					status: 200,
+					headers: { "content-type": "application/json" },
+				});
+			}
+			if (init?.method === "DELETE") return new Response(null, { status: 204 });
+			return new Response(JSON.stringify({ id: "C", text: "saved" }), {
+				status: init?.method === "POST" ? 201 : 200,
+				headers: { "content-type": "application/json" },
+			});
+		}) as unknown as typeof fetch;
+		const config = {
+			env: {
+				YANDEX_TRACKER_BASE_URL: "https://tracker.example/v2",
+				YANDEX_TRACKER_TOKEN: "test-token",
+				YANDEX_TRACKER_ORG_ID: "org-1",
+			},
+		};
+		try {
+			for (const args of [
+				["--json", "comments", "add", "I", "--text=x", "--no-notify-followers"],
+				["comments", "--json", "edit", "I", "C", "--text=x"],
+				["comments", "delete", "--json", "I", "C", "--confirm"],
+				["comments", "list", "I", "--json", "--limit=1"],
+			]) {
+				const result = output();
+				await runCli(args, { ...result.context, config });
+				expect(result.stdout()).toContain('"ok": true');
+			}
+			expect(calls.map((call) => call.method)).toEqual([
+				"POST",
+				"PATCH",
+				"DELETE",
+				"GET",
+			]);
+			expect(calls.slice(0, 3).map((call) => call.url)).toEqual([
+				"https://tracker.example/v3/issues/I/comments?isAddToFollowers=false",
+				"https://tracker.example/v3/issues/I/comments/C",
+				"https://tracker.example/v3/issues/I/comments/C",
+			]);
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
 	test("supports nested JSON and dry-run positions without a client", async () => {
 		for (const args of [
 			["--json", "comments", "add", "I", "--text", "x", "--dry-run"],
 			["comments", "--json", "add", "I", "--text", "x", "--dry-run"],
 			["comments", "add", "--json", "I", "--text", "x", "--dry-run"],
+			[
+				"comments",
+				"add",
+				"--json",
+				"I",
+				"--text=x",
+				"--no-notify-followers",
+				"--dry-run",
+			],
 		]) {
 			const result = output();
 			await runCli(args, result.context);

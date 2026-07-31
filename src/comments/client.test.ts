@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import type { TrackerConfig } from "../config.ts";
 import {
 	addComment,
 	deleteComment,
@@ -8,6 +9,22 @@ import {
 
 type Call = { path: string; options: Record<string, unknown> };
 
+const originalFetch = globalThis.fetch;
+const config: TrackerConfig = {
+	baseUrl: "https://tracker.example/v2",
+	token: "secret-token",
+	authType: "oauth",
+	orgId: "org-1",
+};
+
+beforeEach(() => {
+	globalThis.fetch = originalFetch;
+});
+
+afterEach(() => {
+	globalThis.fetch = originalFetch;
+});
+
 function response(link?: string): Response {
 	return new Response(null, {
 		headers: link === undefined ? {} : { Link: link },
@@ -15,6 +32,108 @@ function response(link?: string): Response {
 }
 
 describe("comments service", () => {
+	test("uses exact mocked HTTP v3 requests and the injected config", async () => {
+		const requests: Array<{
+			url: string;
+			method: string;
+			body?: string;
+			authorization?: string;
+			org?: string;
+		}> = [];
+		globalThis.fetch = (async (input, init) => {
+			requests.push({
+				url: String(input),
+				method: String(init?.method),
+				authorization:
+					new Headers(init?.headers).get("authorization") ?? undefined,
+				org: new Headers(init?.headers).get("x-org-id") ?? undefined,
+				...(typeof init?.body === "string" ? { body: init.body } : {}),
+			});
+			if (init?.method === "GET") {
+				return new Response(JSON.stringify([{ id: "C", text: "listed" }]), {
+					status: 200,
+					headers: {
+						"content-type": "application/json",
+						Link: "</v3/issues/I/comments?page=2>; rel=next",
+					},
+				});
+			}
+			if (init?.method === "DELETE") return new Response(null, { status: 204 });
+			return new Response(JSON.stringify({ id: "C", text: "saved" }), {
+				status: init?.method === "POST" ? 201 : 200,
+				headers: { "content-type": "application/json" },
+			});
+		}) as typeof fetch;
+
+		await listComments("I", { config, limit: 1, expand: "html", id: "C" });
+		await addComment("I", { text: "add", notifyFollowers: false }, { config });
+		await editComment("I", "C", { text: "edit" }, { config });
+		expect(await deleteComment("I", "C", { config })).toBeNull();
+		expect(requests).toEqual([
+			{
+				url: "https://tracker.example/v3/issues/I/comments?perPage=1&expand=html&id=C",
+				method: "GET",
+				authorization: "OAuth secret-token",
+				org: "org-1",
+			},
+			{
+				url: "https://tracker.example/v3/issues/I/comments?isAddToFollowers=false",
+				method: "POST",
+				authorization: "OAuth secret-token",
+				org: "org-1",
+				body: JSON.stringify({ text: "add" }),
+			},
+			{
+				url: "https://tracker.example/v3/issues/I/comments/C",
+				method: "PATCH",
+				authorization: "OAuth secret-token",
+				org: "org-1",
+				body: JSON.stringify({ text: "edit" }),
+			},
+			{
+				url: "https://tracker.example/v3/issues/I/comments/C",
+				method: "DELETE",
+				authorization: "OAuth secret-token",
+				org: "org-1",
+			},
+		]);
+	});
+
+	test("does not retry 429/500 mutation failures and keeps errors credential-safe", async () => {
+		for (const status of [429, 500]) {
+			let attempts = 0;
+			globalThis.fetch = (async () => {
+				attempts += 1;
+				return new Response("secret-token", { status });
+			}) as unknown as typeof fetch;
+			for (const operation of [
+				() => addComment("I", { text: "x" }, { config }),
+				() => editComment("I", "C", { text: "x" }, { config }),
+				() => deleteComment("I", "C", { config }),
+			]) {
+				await expect(operation()).rejects.toMatchObject({ status });
+			}
+			expect(attempts).toBe(3);
+		}
+	});
+
+	test("maps malformed and common HTTP responses without token leakage", async () => {
+		for (const response of [
+			new Response(JSON.stringify({ id: "C" }), { status: 200 }),
+			new Response("secret-token", { status: 401 }),
+			new Response("secret-token", { status: 404 }),
+			new Response("secret-token", { status: 422 }),
+		]) {
+			globalThis.fetch = (async () => response) as unknown as typeof fetch;
+			try {
+				await addComment("I", { text: "x" }, { config });
+				throw new Error("expected comment request to fail");
+			} catch (error) {
+				expect(String(error)).not.toContain("secret-token");
+			}
+		}
+	});
+
 	test("follows a relative Link from the actual response URL and stops at limit", async () => {
 		const calls: Call[] = [];
 		let page = 0;
@@ -85,6 +204,16 @@ describe("comments service", () => {
 		expect(calls[0]?.options).toMatchObject({
 			query: { isAddToFollowers: true },
 			body: { text: "exact" },
+		});
+
+		calls.length = 0;
+		await addComment(
+			"I",
+			{ text: "silent", notifyFollowers: false },
+			{ client },
+		);
+		expect(calls[0]?.options).toMatchObject({
+			query: { isAddToFollowers: false },
 		});
 	});
 });

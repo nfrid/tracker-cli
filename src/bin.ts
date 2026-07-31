@@ -37,6 +37,16 @@ export async function main(
 		return getCliExitCode(error);
 	}
 	try {
+		validateCommentsMutationPreflight(args);
+	} catch (error) {
+		if (json) writeCliJsonError(streams, error);
+		else
+			streams.stderr.write(
+				`${formatCliError(error, { ...cliErrorOptions(args, streams), color: "never" })}\n`,
+			);
+		return getCliExitCode(error);
+	}
+	try {
 		if (
 			!isHelpOrVersion(args) &&
 			!isUpdateDryRun(args) &&
@@ -71,6 +81,36 @@ export async function main(
 
 export function isUpdateDryRun(args: string[]): boolean {
 	return getCliCommand(args) === "update" && args.includes("--dry-run");
+}
+
+/** Reject a live comments delete before .env loading or any handler work. */
+export function validateCommentsMutationPreflight(args: string[]): void {
+	if (getCliCommand(args) !== "comments") return;
+	const positional = getPositionalAfterOptions(args);
+	if (positional[1] !== "delete" || positional.length < 4) return;
+	const confirmCount = countStandaloneFlag(args, "--confirm");
+	const dryRunCount = countStandaloneFlag(args, "--dry-run");
+	if (confirmCount > 1) {
+		throw new CliError(
+			"--confirm may be supplied only once.",
+			1,
+			"INVALID_ARGUMENT",
+		);
+	}
+	if (dryRunCount > 1) {
+		throw new CliError(
+			"--dry-run may be supplied only once.",
+			1,
+			"INVALID_ARGUMENT",
+		);
+	}
+	if (confirmCount === 0 && dryRunCount === 0) {
+		throw new CliError(
+			"--confirm is required for live comment deletion.",
+			1,
+			"INVALID_ARGUMENT",
+		);
+	}
 }
 
 /** Skip .env loading only for a genuine comments mutation dry-run flag. */
@@ -112,6 +152,39 @@ export function isCommentsMutationDryRun(args: string[]): boolean {
 		if (arg === "--dry-run") return true;
 	}
 	return false;
+}
+
+function countStandaloneFlag(args: string[], target: string): number {
+	const valueOptions = new Set([
+		"--format",
+		"--queue",
+		"--board-id",
+		"--status-map",
+		"--limit",
+		"--expand",
+		"--id",
+		"--text",
+		"--text-file",
+		"--markup-type",
+		"--attachment-id",
+	]);
+	let count = 0;
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === undefined) continue;
+		if (valueOptions.has(arg)) {
+			index += 1;
+			continue;
+		}
+		if (
+			arg.startsWith("--") &&
+			valueOptions.has(arg.slice(0, arg.indexOf("=")))
+		) {
+			continue;
+		}
+		if (arg === target) count += 1;
+	}
+	return count;
 }
 
 function getPositionalAfterOptions(args: string[]): string[] {

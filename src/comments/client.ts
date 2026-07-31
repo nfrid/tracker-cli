@@ -1,6 +1,5 @@
 import { getTrackerConfig, type TrackerConfig } from "../config.ts";
 import { CliError } from "../errors.ts";
-import { normalizeOpaqueIdentifier } from "../tracker/identifiers.ts";
 import {
 	type LinkPage,
 	type LinkPageRequest,
@@ -137,43 +136,18 @@ export async function addComment(
 	return requireComment(result);
 }
 
-/** Edit one comment. The issue argument is not required by the v3 endpoint. */
+/** Edit one comment through the issue-scoped v3 endpoint. */
 export async function editComment(
+	issue: string,
 	commentId: string,
 	input: EditCommentInput,
-	options?: EditCommentOptions,
-): Promise<Comment>;
-/** Compatibility overload for callers that retain the CLI's issue context. */
-export async function editComment(
-	_issue: string,
-	commentId: string,
-	input: EditCommentInput,
-	options?: EditCommentOptions,
-): Promise<Comment>;
-export async function editComment(
-	first: string,
-	second: string | EditCommentInput,
-	third?: EditCommentInput | EditCommentOptions,
-	fourth?: EditCommentOptions,
+	options: EditCommentOptions = {},
 ): Promise<Comment> {
-	let commentId: string;
-	let input: EditCommentInput;
-	let options: EditCommentOptions | undefined;
-	if (typeof second === "string") {
-		normalizeOpaqueIdentifier(first);
-		commentId = second;
-		input = third as EditCommentInput;
-		options = fourth;
-	} else {
-		commentId = first;
-		input = second;
-		options = third as EditCommentOptions | undefined;
-	}
-	assertOptions(options ?? {}, "Edit comment options");
-	const built = buildEditCommentRequest(commentId, input);
-	const client = resolveClient(options ?? {});
+	assertOptions(options, "Edit comment options");
+	const built = buildEditCommentRequest(issue, commentId, input);
+	const client = resolveClient(options);
 	const result = await client.request<Comment>(built.path, {
-		...requestControls(options ?? {}),
+		...requestControls(options),
 		method: built.method,
 		version: "v3",
 		body: built.body,
@@ -185,35 +159,15 @@ export async function editComment(
 
 /** Delete one comment and normalize the documented 204 response to null. */
 export async function deleteComment(
+	issue: string,
 	commentId: string,
-	options?: DeleteCommentOptions,
-): Promise<null>;
-/** Compatibility overload for callers that retain the CLI's issue context. */
-export async function deleteComment(
-	_issue: string,
-	commentId: string,
-	options?: DeleteCommentOptions,
-): Promise<null>;
-export async function deleteComment(
-	first: string,
-	second?: string | DeleteCommentOptions,
-	third?: DeleteCommentOptions,
+	options: DeleteCommentOptions = {},
 ): Promise<null> {
-	let commentId: string;
-	let options: DeleteCommentOptions | undefined;
-	if (typeof second === "string") {
-		normalizeOpaqueIdentifier(first);
-		commentId = second;
-		options = third;
-	} else {
-		commentId = first;
-		options = second as DeleteCommentOptions | undefined;
-	}
-	assertOptions(options ?? {}, "Delete comment options");
-	const built = buildDeleteCommentRequest(commentId);
-	const client = resolveClient(options ?? {});
+	assertOptions(options, "Delete comment options");
+	const built = buildDeleteCommentRequest(issue, commentId);
+	const client = resolveClient(options);
 	await client.request(built.path, {
-		...requestControls(options ?? {}),
+		...requestControls(options),
 		method: built.method,
 		version: "v3",
 		maxRetries: 0,

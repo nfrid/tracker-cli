@@ -258,8 +258,13 @@ export function registerCommentsCommands(
 		)
 		.option(
 			"--notify-followers",
-			"add followers to the comment",
-			uniqueBooleanOption("--notify-followers"),
+			"add the commenter to issue followers",
+			exclusiveNotifyOption("--notify-followers", true),
+		)
+		.option(
+			"--no-notify-followers",
+			"do not add the commenter to issue followers",
+			exclusiveNotifyOption("--no-notify-followers", false),
 		)
 		.option(
 			"--dry-run",
@@ -399,7 +404,11 @@ async function runAdd(args: string[], context: CommandContext): Promise<void> {
 async function runEdit(args: string[], context: CommandContext): Promise<void> {
 	const parsed = parseCommentsEditArgs(args);
 	normalizeOpaqueIdentifier(parsed.issue);
-	const built = buildEditCommentRequest(parsed.commentId, parsed.input);
+	const built = buildEditCommentRequest(
+		parsed.issue,
+		parsed.commentId,
+		parsed.input,
+	);
 	if (parsed.dryRun) {
 		writeCommandOutput(context, built, parsed.json);
 		return;
@@ -407,7 +416,9 @@ async function runEdit(args: string[], context: CommandContext): Promise<void> {
 	const config = validateTrackerConfig(
 		resolveTrackerConfig(context.config).config,
 	);
-	const data = await editComment(parsed.commentId, parsed.input, { config });
+	const data = await editComment(parsed.issue, parsed.commentId, parsed.input, {
+		config,
+	});
 	writeCommandOutput(context, data, parsed.json);
 }
 
@@ -417,7 +428,7 @@ async function runDelete(
 ): Promise<void> {
 	const parsed = parseCommentsDeleteArgs(args);
 	normalizeOpaqueIdentifier(parsed.issue);
-	const built = buildDeleteCommentRequest(parsed.commentId);
+	const built = buildDeleteCommentRequest(parsed.issue, parsed.commentId);
 	if (parsed.dryRun) {
 		writeCommandOutput(context, built, parsed.json);
 		return;
@@ -425,7 +436,7 @@ async function runDelete(
 	const config = validateTrackerConfig(
 		resolveTrackerConfig(context.config).config,
 	);
-	const data = await deleteComment(parsed.commentId, { config });
+	const data = await deleteComment(parsed.issue, parsed.commentId, { config });
 	writeCommandOutput(context, data, parsed.json);
 }
 
@@ -455,12 +466,21 @@ function parseMutationArgs(
 			dryRun = true;
 			continue;
 		}
-		if (arg === "--notify-followers") {
+		if (arg === "--notify-followers" || arg === "--no-notify-followers") {
 			if (operation !== "add")
 				throw unexpected(arg, `comments ${operation} ...`);
-			if (notifySpecified) throw duplicate("--notify-followers");
+			if (notifySpecified) {
+				if (notifyFollowers === (arg === "--notify-followers")) {
+					throw duplicate(arg);
+				}
+				throw new CliError(
+					"--notify-followers and --no-notify-followers are mutually exclusive.",
+					1,
+					"INVALID_ARGUMENT",
+				);
+			}
 			notifySpecified = true;
-			notifyFollowers = true;
+			notifyFollowers = arg === "--notify-followers";
 			continue;
 		}
 		if (arg === "--color" || arg === "--no-color") continue;
@@ -561,7 +581,14 @@ function mutationCommanderArgs(
 	for (const id of (options.attachmentId as string[] | undefined) ?? []) {
 		args.push(`--attachment-id=${id}`);
 	}
-	if (options.notifyFollowers) args.push("--notify-followers");
+	if (
+		typeof options.notifyFollowers === "object" &&
+		options.notifyFollowers !== null
+	) {
+		const notify = options.notifyFollowers as { value?: boolean };
+		if (notify.value === true) args.push("--notify-followers");
+		if (notify.value === false) args.push("--no-notify-followers");
+	}
 	if (options.dryRun) args.push("--dry-run");
 	if (hasJsonOption(command)) args.push("--json");
 	return args;
@@ -597,6 +624,23 @@ function uniqueBooleanOption(
 	return (_value, previous = false) => {
 		if (previous) throw duplicate(option);
 		return true;
+	};
+}
+
+function exclusiveNotifyOption(
+	option: string,
+	value: boolean,
+): (raw: string, previous?: { value: boolean }) => { value: boolean } {
+	return (_raw, previous) => {
+		if (previous !== undefined) {
+			if (previous.value === value) throw duplicate(option);
+			throw new CliError(
+				"--notify-followers and --no-notify-followers are mutually exclusive.",
+				1,
+				"INVALID_ARGUMENT",
+			);
+		}
+		return { value };
 	};
 }
 

@@ -141,8 +141,10 @@ const transitioned = await setIssueStatus("BTB-123", "closed", {
 });
 const comments = await listComments("BTB-123", { limit: 50, expand: "html" });
 const added = await addComment("BTB-123", { text: "Progress update" });
-const edited = await editComment("42", { text: "Corrected update" });
-await deleteComment("42");
+const edited = await editComment("BTB-123", "42", {
+  text: "Corrected update",
+});
+await deleteComment("BTB-123", "42");
 ```
 
 `getIssue` returns filtered Tracker JSON. Structured search defaults to

@@ -61,6 +61,8 @@ export function buildAddCommentRequest(
 	) {
 		throw invalidArgument("notifyFollowers may be supplied only once.");
 	}
+	// The official v3 contract places isAddToFollowers in the query parameter
+	// section, before the request body; it is not part of JSON body input.
 	const notifyFollowers = Object.hasOwn(options, "notifyFollowers")
 		? options.notifyFollowers
 		: parsed.notifyFollowers;
@@ -79,25 +81,28 @@ export function buildAddCommentRequest(
 
 /** Build the exact v3 edit-comment request without performing I/O. */
 export function buildEditCommentRequest(
+	issue: string,
 	commentId: string,
 	input: EditCommentInput,
 ): BuiltEditCommentRequest {
+	const normalizedIssue = normalizeIssueIdentifier(issue);
 	const normalizedComment = normalizeCommentIdentifier(commentId);
 	const parsed = normalizeCommentInput(input, false);
 	return {
 		method: "PATCH",
-		path: `/comments/${encodeOpaqueIdentifier(normalizedComment)}`,
+		path: `/issues/${encodeOpaqueIdentifier(normalizedIssue)}/comments/${encodeOpaqueIdentifier(normalizedComment)}`,
 		body: parsed.body,
 	};
 }
 
 /** Build the exact v3 delete-comment request without performing I/O. */
 export function buildDeleteCommentRequest(
+	issue: string,
 	commentId: string,
 ): BuiltDeleteCommentRequest {
 	return {
 		method: "DELETE",
-		path: `/comments/${encodeOpaqueIdentifier(normalizeCommentIdentifier(commentId))}`,
+		path: `/issues/${encodeOpaqueIdentifier(normalizeIssueIdentifier(issue))}/comments/${encodeOpaqueIdentifier(normalizeCommentIdentifier(commentId))}`,
 	};
 }
 

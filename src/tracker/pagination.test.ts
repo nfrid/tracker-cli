@@ -83,6 +83,33 @@ describe("Tracker pagination primitives", () => {
 		).toBe("?cursor=%2f");
 	});
 
+	test("allows one safe opaque encoded slash but rejects recursive traversal", () => {
+		const options = {
+			...linkOptions,
+			allowEncodedPathSeparators: true,
+		};
+		expect(
+			parseNextLink(
+				"https://tracker.example/proxy/v2/issues/ISSUE%2F1?cursor=2",
+				options,
+			)?.pathname,
+		).toBe("/proxy/v2/issues/ISSUE%2F1");
+		for (const attack of [
+			"..%2F",
+			"%2E%2E%2f",
+			"%2E%2E%2f%5C",
+			"%252F..%252F",
+			"%25252F..%25252F",
+		]) {
+			expect(() =>
+				parseNextLink(
+					`https://tracker.example/proxy/v2/issues/${attack}`,
+					options,
+				),
+			).toThrow(TrackerPaginationError);
+		}
+	});
+
 	test("resolves relative links against the current response URL", () => {
 		const currentUrl = "https://tracker.example/proxy/v2/issues?page=1";
 		expect(

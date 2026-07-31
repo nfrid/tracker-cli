@@ -11,6 +11,22 @@ type CliProcessResult = {
 const binPath = new URL("./bin.ts", import.meta.url).pathname;
 
 describe("bin JSON and human error routing", () => {
+	test("preflights live comments delete confirmation before env loading", async () => {
+		let loadCalls = 0;
+		const result = await runMain(
+			["--json", "comments", "delete", "I", "C"],
+			async () => {
+				loadCalls += 1;
+			},
+		);
+		expect(result.exitCode).not.toBe(0);
+		expect(loadCalls).toBe(0);
+		expect(JSON.parse(result.stdout)).toMatchObject({
+			ok: false,
+			error: { code: "INVALID_ARGUMENT" },
+		});
+	});
+
 	test("recognizes only genuine comments mutation dry-runs", async () => {
 		expect(
 			isCommentsMutationDryRun([
