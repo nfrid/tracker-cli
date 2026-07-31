@@ -113,6 +113,8 @@ Acceptance criteria:
 
 ### Phase 4: Search and count
 
+Status: complete.
+
 Add:
 
 ```text

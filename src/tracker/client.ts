@@ -23,8 +23,16 @@ export { TrackerApiError } from "./request.ts";
 
 export type TrackerRequestControls = Pick<
 	TrackerRequestOptions,
-	"headers" | "timeoutMs" | "signal" | "maxRetries" | "maxRetryDelayMs"
+	| "headers"
+	| "timeoutMs"
+	| "signal"
+	| "maxRetries"
+	| "maxRetryDelayMs"
+	| "onResponse"
 >;
+
+export type TrackerSearchRequestControls = TrackerRequestControls &
+	Pick<TrackerRequestOptions, "query">;
 
 const COMMENTS_PER_PAGE = 100;
 
@@ -72,7 +80,7 @@ export class TrackerClient {
 	/** Search is a read operation at the API level, but Tracker exposes it as POST. */
 	async searchIssues(
 		query: JsonObject = {},
-		options: TrackerRequestControls = {},
+		options: TrackerSearchRequestControls = {},
 	): Promise<JsonObject[]> {
 		return request<JsonObject[]>(this.config, "/issues/_search", {
 			...options,
