@@ -239,6 +239,29 @@ describe("runCli", () => {
 		expect(message).not.toContain("cloud%20two");
 		expect(message).not.toContain("test-token");
 	});
+
+	test("redacts context env secrets from human API errors before escaping controls", () => {
+		const message = formatCliError(
+			new TrackerApiError(
+				"token=context-token org=context-org cloud=context-cloud\u001b[31m\r\n",
+				500,
+			),
+			{
+				color: "always",
+				isTTY: true,
+				environment: {
+					YANDEX_TRACKER_TOKEN: "context-token",
+					YANDEX_TRACKER_ORG_ID: "context-org",
+					YANDEX_TRACKER_CLOUD_ORG_ID: "context-cloud",
+				},
+			},
+		);
+		expect(message).not.toContain("context-token");
+		expect(message).not.toContain("context-org");
+		expect(message).not.toContain("context-cloud");
+		expect(message).toContain("\\u001b");
+		expect(message).not.toContain("\r");
+	});
 	test("redacts configured secrets from legacy and JSON success output", async () => {
 		Bun.env.YANDEX_TRACKER_ORG_ID = "org/one";
 		Bun.env.YANDEX_TRACKER_CLOUD_ORG_ID = "cloud two";

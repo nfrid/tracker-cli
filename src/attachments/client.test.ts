@@ -92,6 +92,28 @@ describe("official attachment service", () => {
 		}
 	});
 
+	test("bounds explicit metadata read retries to two retries", async () => {
+		const original = globalThis.fetch;
+		let attempts = 0;
+		try {
+			globalThis.fetch = (async () => {
+				attempts += 1;
+				if (attempts < 3)
+					return new Response("busy", {
+						status: 503,
+						headers: { "retry-after": "0" },
+					});
+				return Response.json([{ id: 7, name: "report.txt" }]);
+			}) as unknown as typeof fetch;
+			await expect(
+				listAttachments("I", { config, maxRetries: 99 }),
+			).resolves.toHaveLength(1);
+			expect(attempts).toBe(3);
+		} finally {
+			globalThis.fetch = original;
+		}
+	});
+
 	test("normalizes schema, HTTP, redaction, and abort failures", async () => {
 		const original = globalThis.fetch;
 		try {

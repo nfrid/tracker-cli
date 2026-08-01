@@ -367,11 +367,15 @@ Environment:
 		{ includeConfig: false },
 	);
 
-	registerResourceCommand(program, {
-		name: sprintsCommand.name,
-		description: sprintsCommand.description,
-		register: (group) => registerSprintsCommands(group, context),
-	});
+	registerResourceCommand(
+		program,
+		{
+			name: sprintsCommand.name,
+			description: sprintsCommand.description,
+			register: (group) => registerSprintsCommands(group, context),
+		},
+		{ includeConfig: false },
+	);
 
 	const config = program
 		.command(configCommand.name)
@@ -699,6 +703,30 @@ export function snapshotCommandContext(
 	}
 }
 
+const PREFLIGHT_COMPLETE = Symbol("commander preflight complete");
+
+/**
+ * Run Commander parsing without invoking a command action. This keeps the
+ * command grammar in one place while allowing the bin wrapper to reject
+ * malformed invocations before loading credentials.
+ */
+export async function validateCommanderArgs(args: string[]): Promise<void> {
+	const sink: CommandContext = {
+		stdout: { write: () => true },
+		stderr: { write: () => true },
+	};
+	const program = createProgram(sink);
+	program.hook("preAction", () => {
+		throw PREFLIGHT_COMPLETE;
+	});
+	try {
+		await program.parseAsync(args, { from: "user" });
+	} catch (error) {
+		if (error === PREFLIGHT_COMPLETE) return;
+		throw error;
+	}
+}
+
 export async function runCli(
 	args: string[],
 	context: CommandContext = {
@@ -959,6 +987,7 @@ export type FormatCliErrorOptions = {
 	isTTY?: boolean;
 	color?: ColorMode | boolean;
 	format?: OutputFormat;
+	environment?: Environment;
 };
 
 export function formatCliError(
@@ -973,7 +1002,9 @@ export function formatCliError(
 				: error instanceof Error
 					? error.message
 					: String(error);
-	const safeMessage = escapeTerminalText(String(redactSecrets(message)));
+	const safeMessage = escapeTerminalText(
+		String(redactSecrets(message, options.environment)),
+	);
 	const colorMode = options.color ?? "auto";
 	const color =
 		options.format === "json"

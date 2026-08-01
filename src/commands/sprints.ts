@@ -1,4 +1,4 @@
-import type { Command as CommanderCommand } from "commander";
+import { type Command as CommanderCommand, Option } from "commander";
 import { writeCommandOutput } from "../cli/output.ts";
 import { addResourceOutputOptions } from "../cli/register.ts";
 import {
@@ -64,6 +64,7 @@ export function registerSprintsCommands(
 	group: CommanderCommand,
 	context: CommandContext,
 ): void {
+	group.addOption(new Option("--board-id <ID>", "default board identifier"));
 	group.action(() => {
 		context.stdout.write(group.helpInformation());
 	});

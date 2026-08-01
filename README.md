@@ -168,6 +168,10 @@ import {
   buildEditChecklistPlan,
   buildAddIssueLinkRequest,
   buildDeleteIssueLinkRequest,
+  listBoardSprints,
+  getSprint,
+  replaceIssueSprints,
+  clearIssueSprints,
 } from "tracker-cli";
 
 await loadTrackerEnv();
@@ -231,6 +235,10 @@ await clearChecklist("BTB-123");
 const editPlan = buildEditChecklistPlan("BTB-123", "item-42", {
   text: "Updated text",
 });
+const sprints = await listBoardSprints(42, { limit: 20 });
+const sprint = await getSprint("3");
+await replaceIssueSprints("BTB-123", ["3", "2"]);
+await clearIssueSprints("BTB-123");
 ```
 
 Issue-link relationships are the official v3 values (`relates`, `is dependent
@@ -268,6 +276,15 @@ query pagination. `--board-id` resolves from the CLI, environment, or nearest
 `.tracker.json`; replacing requires one or more unique `--sprint` values, while
 `clear` requires `--confirm` unless `--dry-run` is used. Both mutations support
 exact request dry-runs.
+
+The sprint API exposes `listBoardSprints`, `getSprint`, `replaceIssueSprints`, and
+`clearIssueSprints`; sprint mutations should be used only when the caller has
+explicitly selected the intended issue and sprint IDs.
+
+Integration tests are credential-gated and read-only by default. Run the policy
+probe with `bun run integration`; live mutation integration additionally requires
+`TRACKER_INTEGRATION=1`, `TRACKER_INTEGRATION_MUTATIONS=1`, and a designated
+`TRACKER_INTEGRATION_QUEUE`. Ordinary unit tests never make live Tracker calls.
 
 The output helpers and stable JSON error codes are also exported for callers
 that need to consume the same contract in-process. The transport foundation

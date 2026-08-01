@@ -43,7 +43,7 @@ type ParsedSearch = {
 	queue?: string;
 };
 
-function parseSearchArgs(args: string[]): ParsedSearch {
+export function parseSearchArgs(args: string[]): ParsedSearch {
 	const input: SearchInput = {};
 	let count = false;
 	let json = false;

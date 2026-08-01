@@ -37,15 +37,24 @@ const establishedClassExports = ["TrackerApiError", "TrackerClient"] as const;
 
 describe("public API", () => {
 	test("keeps established function exports available", () => {
-		for (const name of establishedFunctionExports) {
-			expect(typeof api[name]).toBe("function");
-		}
+		const exports = {
+			downloadIssueAttachments: api.downloadIssueAttachments,
+			formatIssue: api.formatIssue,
+			getIssue: api.getIssue,
+			getTrackerConfig: api.getTrackerConfig,
+			loadTrackerEnv: api.loadTrackerEnv,
+		};
+		for (const name of establishedFunctionExports)
+			expect(typeof exports[name]).toBe("function");
 	});
 
 	test("keeps established class exports available", () => {
-		for (const name of establishedClassExports) {
-			expect(typeof api[name]).toBe("function");
-		}
+		const exports = {
+			TrackerApiError: api.TrackerApiError,
+			TrackerClient: api.TrackerClient,
+		};
+		for (const name of establishedClassExports)
+			expect(typeof exports[name]).toBe("function");
 	});
 
 	test("exports the human output formatters", () => {
@@ -78,6 +87,8 @@ describe("public API", () => {
 	});
 
 	test("exports the Phase 11 attachment resource", () => {
+		expect(typeof api.createAttachmentsClient).toBe("function");
+		expect(typeof api.TrackerAttachmentsClient).toBe("function");
 		expect(typeof api.buildListAttachmentsRequest).toBe("function");
 		expect(typeof api.buildUploadAttachmentRequest).toBe("function");
 		expect(typeof api.buildUploadTemporaryAttachmentRequest).toBe("function");
@@ -89,6 +100,8 @@ describe("public API", () => {
 	});
 
 	test("exports the Phase 14 checklist resource", () => {
+		expect(typeof api.createChecklistClient).toBe("function");
+		expect(typeof api.TrackerChecklistClient).toBe("function");
 		expect(typeof api.buildListChecklistItemsRequest).toBe("function");
 		expect(typeof api.buildAddChecklistItemRequest).toBe("function");
 		expect(typeof api.buildEditChecklistItemRequest).toBe("function");
@@ -108,6 +121,8 @@ describe("public API", () => {
 	});
 
 	test("exports the Phase 15 sprints resource", () => {
+		expect(typeof api.createSprintClient).toBe("function");
+		expect(typeof api.TrackerSprintClient).toBe("function");
 		expect(typeof api.buildListBoardSprintsRequest).toBe("function");
 		expect(typeof api.buildGetSprintRequest).toBe("function");
 		expect(typeof api.buildReplaceIssueSprintsRequest).toBe("function");
@@ -121,6 +136,8 @@ describe("public API", () => {
 	});
 
 	test("exports the Phase 13 issue links resource", () => {
+		expect(typeof api.createIssueLinksClient).toBe("function");
+		expect(typeof api.TrackerIssueLinksClient).toBe("function");
 		expect(typeof api.buildListIssueLinksRequest).toBe("function");
 		expect(typeof api.buildAddIssueLinkRequest).toBe("function");
 		expect(typeof api.buildDeleteIssueLinkRequest).toBe("function");
@@ -130,6 +147,8 @@ describe("public API", () => {
 	});
 
 	test("exports the Phase 12 worklog resource", () => {
+		expect(typeof api.createWorklogsClient).toBe("function");
+		expect(typeof api.TrackerWorklogsClient).toBe("function");
 		expect(typeof api.buildListWorklogsRequest).toBe("function");
 		expect(typeof api.buildSearchWorklogsRequest).toBe("function");
 		expect(typeof api.buildAddWorklogRequest).toBe("function");
@@ -143,6 +162,8 @@ describe("public API", () => {
 	});
 
 	test("exports the Phase 10 comment resource", () => {
+		expect(typeof api.createCommentsClient).toBe("function");
+		expect(typeof api.TrackerCommentsClient).toBe("function");
 		expect(typeof buildListCommentsRequest).toBe("function");
 		expect(typeof buildAddCommentRequest).toBe("function");
 		expect(typeof buildEditCommentRequest).toBe("function");
@@ -151,6 +172,50 @@ describe("public API", () => {
 		expect(typeof addComment).toBe("function");
 		expect(typeof editComment).toBe("function");
 		expect(typeof deleteComment).toBe("function");
+	});
+
+	test("preserves the mg compatibility fixture signatures and resource surface", () => {
+		const get: typeof api.getIssue = api.getIssue;
+		const load: typeof api.loadTrackerEnv = api.loadTrackerEnv;
+		const error = new api.TrackerApiError("failure", 422, "body", {
+			code: "HTTP_ERROR",
+		});
+		expect(typeof get).toBe("function");
+		expect(typeof load).toBe("function");
+		expect(error.status).toBe(422);
+		expect(error.responseBody).toBe("body");
+		expect(error.code).toBe("HTTP_ERROR");
+		const operations = [
+			api.listComments,
+			api.addComment,
+			api.editComment,
+			api.deleteComment,
+			api.listAttachments,
+			api.uploadAttachment,
+			api.uploadTemporaryAttachment,
+			api.downloadAttachment,
+			api.deleteAttachment,
+			api.listChecklistItems,
+			api.addChecklistItem,
+			api.editChecklistItem,
+			api.deleteChecklistItem,
+			api.clearChecklist,
+			api.listBoardSprints,
+			api.getSprint,
+			api.replaceIssueSprints,
+			api.clearIssueSprints,
+			api.listIssueLinks,
+			api.addIssueLink,
+			api.deleteIssueLink,
+			api.listWorklogs,
+			api.searchWorklogs,
+			api.addWorklog,
+			api.editWorklog,
+			api.deleteWorklog,
+		] as const;
+		expect(
+			operations.every((operation) => typeof operation === "function"),
+		).toBe(true);
 	});
 
 	test("exports the Phase 9 transport foundation", () => {
