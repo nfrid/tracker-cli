@@ -9,11 +9,14 @@ import {
 	isHelpOrVersion,
 	isJsonMode,
 	runCli,
+	snapshotCommandContext,
+	snapshotContextStreams,
 	validateOutputOptions,
 } from "./cli.ts";
 import { validateAttachmentCliArgs } from "./commands/attachments.ts";
 import { validateChecklistCliArgs } from "./commands/checklist.ts";
 import { validateLinksCliArgs } from "./commands/links.ts";
+import { validateSprintsCliArgs } from "./commands/sprints.ts";
 import type { CommandContext } from "./commands/types.ts";
 import { loadTrackerEnv } from "./env.ts";
 import { CliError } from "./errors.ts";
@@ -36,23 +39,37 @@ export async function main(
 	run: CliRunner = runCli,
 ): Promise<number> {
 	const json = isJsonMode(args);
+	let errorContext: CommandContext | undefined;
+	try {
+		errorContext = isHelpOrVersion(args)
+			? snapshotContextStreams(streams)
+			: snapshotCommandContext(streams);
+	} catch {
+		try {
+			errorContext = snapshotContextStreams(streams);
+		} catch {
+			errorContext = undefined;
+		}
+	}
 	try {
 		validateOutputOptions(args);
 	} catch (error) {
-		if (json) writeCliJsonError(streams, error);
-		else
-			streams.stderr.write(
-				`${formatCliError(error, { ...cliErrorOptions(args, streams), color: "never" })}\n`,
+		if (json && errorContext !== undefined)
+			writeCliJsonError(errorContext, error);
+		else if (errorContext !== undefined)
+			errorContext.stderr.write(
+				`${formatCliError(error, { ...cliErrorOptions(args, errorContext), color: "never" })}\n`,
 			);
 		return getCliExitCode(error);
 	}
 	try {
 		validateMutationPreflight(args);
 	} catch (error) {
-		if (json) writeCliJsonError(streams, error);
-		else
-			streams.stderr.write(
-				`${formatCliError(error, { ...cliErrorOptions(args, streams), color: "never" })}\n`,
+		if (json && errorContext !== undefined)
+			writeCliJsonError(errorContext, error);
+		else if (errorContext !== undefined)
+			errorContext.stderr.write(
+				`${formatCliError(error, { ...cliErrorOptions(args, errorContext), color: "never" })}\n`,
 			);
 		return getCliExitCode(error);
 	}
@@ -63,7 +80,8 @@ export async function main(
 			!isMutationDryRun(args) &&
 			!isWorklogsGroupInvocation(args) &&
 			!isLinksGroupInvocation(args) &&
-			!isChecklistGroupInvocation(args)
+			!isChecklistGroupInvocation(args) &&
+			!isSprintsGroupInvocation(args)
 		) {
 			await loadEnv();
 		}
@@ -73,10 +91,11 @@ export async function main(
 			1,
 			"CONFIG_ERROR",
 		);
-		if (json) writeCliJsonError(streams, configError);
-		else
-			streams.stderr.write(
-				`${formatCliError(error, cliErrorOptions(args, streams))}\n`,
+		if (json && errorContext !== undefined)
+			writeCliJsonError(errorContext, configError);
+		else if (errorContext !== undefined)
+			errorContext.stderr.write(
+				`${formatCliError(error, cliErrorOptions(args, errorContext))}\n`,
 			);
 		return getCliExitCode(configError);
 	}
@@ -84,9 +103,9 @@ export async function main(
 		await run(args, streams);
 		return 0;
 	} catch (error) {
-		if (!json)
-			streams.stderr.write(
-				`${formatCliError(error, cliErrorOptions(args, streams))}\n`,
+		if (!json && errorContext !== undefined)
+			errorContext.stderr.write(
+				`${formatCliError(error, cliErrorOptions(args, errorContext))}\n`,
 			);
 		return getCliExitCode(error);
 	}
@@ -114,12 +133,19 @@ export function isLinksGroupInvocation(args: string[]): boolean {
 	return getPositionalAfterOptions(args).length === 1;
 }
 
+/** Bare sprints is a help invocation and must not resolve configuration. */
+export function isSprintsGroupInvocation(args: string[]): boolean {
+	if (getCliCommand(args) !== "sprints") return false;
+	return getPositionalAfterOptions(args).length === 1;
+}
+
 /** Resource mutation definitions used by preflight and future resource commands. */
 export const RESOURCE_MUTATION_TABLE = {
 	comments: new Set(["add", "edit", "delete"]),
 	attachments: new Set(["upload", "upload-temp", "delete"]),
 	worklogs: new Set(["add", "edit", "delete"]),
 	checklist: new Set(["add", "edit", "delete", "clear"]),
+	sprints: new Set(["replace", "clear"]),
 } as const;
 
 /** Reject malformed or unconfirmed mutations before .env loading or handlers. */
@@ -128,6 +154,7 @@ export function validateMutationPreflight(args: string[]): void {
 	validateAttachmentCliArgs(args);
 	validateChecklistCliArgs(args);
 	validateLinksCliArgs(args);
+	validateSprintsCliArgs(args);
 	const command = getCliCommand(args);
 	if (command === "worklogs") {
 		validateWorklogsMutationPreflight(args);
@@ -470,6 +497,7 @@ export function isMutationDryRun(args: string[]): boolean {
 	if (isWorklogsMutationDryRun(args)) return true;
 	if (isLinksMutationDryRun(args)) return true;
 	if (isChecklistMutationDryRun(args)) return true;
+	if (isSprintsMutationDryRun(args)) return true;
 	if (getCliCommand(args) !== "attachments") return false;
 	const positional = getPositionalAfterOptions(args);
 	if (!RESOURCE_MUTATION_TABLE.attachments.has(positional[1] as never))
@@ -489,6 +517,30 @@ export function isChecklistMutationDryRun(args: string[]): boolean {
 	if (!["add", "edit", "delete", "clear"].includes(operation ?? ""))
 		return false;
 	return hasStandaloneFlag(args, "--dry-run");
+}
+
+/** Recognize only a genuine sprints mutation dry-run flag. */
+export function isSprintsMutationDryRun(args: string[]): boolean {
+	if (getCliCommand(args) !== "sprints") return false;
+	const positional = getPositionalAfterOptions(args);
+	const operation = positional[1];
+	if (operation !== "replace" && operation !== "clear") return false;
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === undefined) continue;
+		if (PRE_FLIGHT_VALUE_OPTIONS.has(arg)) {
+			if (args[index + 1] === "--dry-run") return false;
+			index += 1;
+			continue;
+		}
+		if (
+			arg.startsWith("--") &&
+			PRE_FLIGHT_VALUE_OPTIONS.has(arg.slice(0, arg.indexOf("=")))
+		)
+			continue;
+		if (arg === "--dry-run") return true;
+	}
+	return false;
 }
 
 /** Recognize only a genuine links mutation dry-run flag. */

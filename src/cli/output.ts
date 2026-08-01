@@ -143,7 +143,7 @@ function serialize(value: unknown): string {
 }
 
 export function writeJsonSuccess(context: CommandContext, data: unknown): void {
-	const redacted = redactSecrets(data, context.config?.env);
+	const redacted = redactSecrets(data, contextEnvironment(context));
 	const envelope: JsonSuccessEnvelope = {
 		schemaVersion: JSON_SCHEMA_VERSION,
 		ok: true,
@@ -187,7 +187,7 @@ export function writeCommandOutput(
 	data: unknown,
 	json: boolean,
 ): void {
-	const safeData = redactSecrets(data, context.config?.env);
+	const safeData = redactSecrets(data, contextEnvironment(context));
 	if (json) {
 		const envelope: JsonSuccessEnvelope = {
 			schemaVersion: JSON_SCHEMA_VERSION,
@@ -209,6 +209,63 @@ export function writeCommandOutput(
 				: formatTable(safeData, { color });
 	context.stdout.write(document);
 }
+function invalidOutputContext(): CliError {
+	return new CliError("CLI output cannot be serialized", 1, "INVALID_ARGUMENT");
+}
+
+function contextEnvironment(context: CommandContext): Environment | undefined {
+	try {
+		if (context === null || typeof context !== "object")
+			throw invalidOutputContext();
+		let holder: object | null = context;
+		let config: unknown;
+		const seen = new WeakSet<object>();
+		while (holder !== null && holder !== Object.prototype) {
+			if (seen.has(holder)) throw invalidOutputContext();
+			seen.add(holder);
+			const descriptor = Object.getOwnPropertyDescriptor(holder, "config");
+			if (descriptor !== undefined) {
+				if (!("value" in descriptor)) throw invalidOutputContext();
+				config = descriptor.value;
+				break;
+			}
+			holder = Object.getPrototypeOf(holder);
+		}
+		if (config === undefined || config === null) return undefined;
+		if (typeof config !== "object") throw invalidOutputContext();
+		const envDescriptor = Object.getOwnPropertyDescriptor(config, "env");
+		if (envDescriptor === undefined) return undefined;
+		if (!("value" in envDescriptor)) throw invalidOutputContext();
+		if (envDescriptor.value === undefined) return undefined;
+		if (envDescriptor.value === null || typeof envDescriptor.value !== "object")
+			throw invalidOutputContext();
+		return snapshotEnvironment(envDescriptor.value);
+	} catch (error) {
+		if (error instanceof CliError) throw error;
+		throw invalidOutputContext();
+	}
+}
+
+function snapshotEnvironment(value: object): Environment {
+	const snapshot = Object.create(null) as Environment;
+	for (const key of Reflect.ownKeys(value)) {
+		if (typeof key !== "string") throw invalidOutputContext();
+		const descriptor = Object.getOwnPropertyDescriptor(value, key);
+		if (descriptor === undefined || !("value" in descriptor))
+			throw invalidOutputContext();
+		const item = descriptor.value;
+		if (item !== undefined && typeof item !== "string")
+			throw invalidOutputContext();
+		Object.defineProperty(snapshot, key, {
+			configurable: true,
+			enumerable: true,
+			value: item,
+			writable: true,
+		});
+	}
+	return snapshot;
+}
+
 export function writeJsonError(
 	context: CommandContext,
 	error: JsonErrorEnvelope["error"],
@@ -220,7 +277,7 @@ export function writeJsonError(
 			code: error.code,
 			message: redactString(
 				error.message,
-				configuredSecretVariants(context.config?.env),
+				configuredSecretVariants(contextEnvironment(context)),
 			),
 		},
 	};

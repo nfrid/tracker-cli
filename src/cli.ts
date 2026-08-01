@@ -26,6 +26,11 @@ import { createCommand } from "./commands/create.ts";
 import { issueCommand } from "./commands/issue.ts";
 import { linksCommand, registerLinksCommands } from "./commands/links.ts";
 import { searchCommand } from "./commands/search.ts";
+import {
+	registerSprintsCommands,
+	sprintsCommand,
+	validateSprintsCliArgs,
+} from "./commands/sprints.ts";
 import { statusCommand } from "./commands/status.ts";
 import { transitionsCommand } from "./commands/transitions.ts";
 import type { CommandContext, OutputPreferences } from "./commands/types.ts";
@@ -34,6 +39,7 @@ import {
 	registerWorklogsCommands,
 	worklogsCommand,
 } from "./commands/worklogs.ts";
+import type { Environment } from "./config.ts";
 import { CliError } from "./errors.ts";
 import { TrackerApiError } from "./tracker/client.ts";
 
@@ -361,6 +367,12 @@ Environment:
 		{ includeConfig: false },
 	);
 
+	registerResourceCommand(program, {
+		name: sprintsCommand.name,
+		description: sprintsCommand.description,
+		register: (group) => registerSprintsCommands(group, context),
+	});
+
 	const config = program
 		.command(configCommand.name)
 		.description(configCommand.description);
@@ -550,6 +562,143 @@ function configArgs(
 	];
 }
 
+type SnapshotRecord = Record<string, unknown>;
+
+type DataDescriptor = PropertyDescriptor & { value: unknown };
+
+function captureOwnDataDescriptors(
+	value: unknown,
+	allowed: ReadonlySet<string> | undefined,
+): Map<string, DataDescriptor> {
+	if (value === null || typeof value !== "object" || Array.isArray(value))
+		throw new Error();
+	const descriptors = new Map<string, DataDescriptor>();
+	for (const key of Reflect.ownKeys(value)) {
+		if (typeof key !== "string" || (allowed && !allowed.has(key)))
+			throw new Error();
+		const descriptor = Object.getOwnPropertyDescriptor(value, key);
+		if (descriptor === undefined || !("value" in descriptor)) throw new Error();
+		descriptors.set(key, descriptor as DataDescriptor);
+	}
+	return descriptors;
+}
+
+function snapshotStringMap(value: unknown): Environment {
+	const snapshot = Object.create(null) as Environment;
+	for (const [key, descriptor] of captureOwnDataDescriptors(value, undefined)) {
+		if (descriptor.value !== undefined && typeof descriptor.value !== "string")
+			throw new Error();
+		Object.defineProperty(snapshot, key, {
+			configurable: true,
+			enumerable: true,
+			value: descriptor.value,
+			writable: true,
+		});
+	}
+	return snapshot;
+}
+
+const CONTEXT_CONFIG_KEYS = new Set(["cwd", "env", "cli"]);
+const CLI_CONFIG_KEYS = new Set(["queue", "boardId", "statusMap"]);
+
+function snapshotCliConfig(value: unknown): SnapshotRecord {
+	const snapshot = Object.create(null) as SnapshotRecord;
+	const descriptors = captureOwnDataDescriptors(value, CLI_CONFIG_KEYS);
+	for (const [key, descriptor] of descriptors) snapshot[key] = descriptor.value;
+	if (snapshot.queue !== undefined && typeof snapshot.queue !== "string")
+		throw new Error();
+	if (
+		snapshot.boardId !== undefined &&
+		typeof snapshot.boardId !== "string" &&
+		typeof snapshot.boardId !== "number"
+	)
+		throw new Error();
+	if (snapshot.statusMap !== undefined) {
+		if (typeof snapshot.statusMap === "string") {
+			// Preserve the JSON string for resolveTrackerConfig to parse.
+		} else {
+			snapshot.statusMap = snapshotStringMap(snapshot.statusMap);
+		}
+	}
+	return snapshot;
+}
+
+function snapshotContextConfig(value: unknown): CommandContext["config"] {
+	if (value === undefined || value === null) return undefined;
+	const descriptors = captureOwnDataDescriptors(value, CONTEXT_CONFIG_KEYS);
+	const snapshot = Object.create(null) as SnapshotRecord;
+	for (const [key, descriptor] of descriptors) snapshot[key] = descriptor.value;
+	if (snapshot.cwd !== undefined && typeof snapshot.cwd !== "string")
+		throw new Error();
+	if (snapshot.env !== undefined)
+		snapshot.env = snapshotStringMap(snapshot.env);
+	if (snapshot.cli !== undefined)
+		snapshot.cli = snapshotCliConfig(snapshot.cli);
+	return snapshot as CommandContext["config"];
+}
+
+function findContextConfig(context: object): unknown {
+	let holder: object | null = context;
+	const seen = new WeakSet<object>();
+	while (holder !== null && holder !== Object.prototype) {
+		if (seen.has(holder)) throw new Error();
+		seen.add(holder);
+		const descriptor = Object.getOwnPropertyDescriptor(holder, "config");
+		if (descriptor !== undefined) {
+			if (!("value" in descriptor)) throw new Error();
+			return descriptor.value;
+		}
+		holder = Object.getPrototypeOf(holder);
+	}
+	return undefined;
+}
+
+export function snapshotContextStreams(
+	context: CommandContext,
+): CommandContext {
+	try {
+		if (context === null || typeof context !== "object") throw new Error();
+		const stdout = Object.getOwnPropertyDescriptor(context, "stdout");
+		const stderr = Object.getOwnPropertyDescriptor(context, "stderr");
+		if (
+			stdout === undefined ||
+			stderr === undefined ||
+			!("value" in stdout) ||
+			!("value" in stderr)
+		)
+			throw new Error();
+		return { stdout: stdout.value, stderr: stderr.value };
+	} catch {
+		throw new CliError(
+			"Command context configuration is invalid.",
+			1,
+			"INVALID_ARGUMENT",
+		);
+	}
+}
+
+export function snapshotCommandContext(
+	context: CommandContext,
+	streams?: CommandContext,
+): CommandContext {
+	try {
+		const trustedStreams = streams ?? snapshotContextStreams(context);
+		const result: CommandContext = {
+			stdout: trustedStreams.stdout,
+			stderr: trustedStreams.stderr,
+		};
+		const config = snapshotContextConfig(findContextConfig(context));
+		if (config !== undefined) result.config = config;
+		return result;
+	} catch {
+		throw new CliError(
+			"Command context configuration is invalid.",
+			1,
+			"INVALID_ARGUMENT",
+		);
+	}
+}
+
 export async function runCli(
 	args: string[],
 	context: CommandContext = {
@@ -557,21 +706,27 @@ export async function runCli(
 		stderr: process.stderr,
 	},
 ): Promise<void> {
+	let errorContext: CommandContext | undefined;
 	try {
+		errorContext = snapshotContextStreams(context);
+		if (!isHelpOrVersion(args))
+			errorContext = snapshotCommandContext(context, errorContext);
+		if (errorContext === undefined) throw new Error();
 		validateOutputOptions(args);
 		if (!isHelpOrVersion(args)) {
 			validateAttachmentCliArgs(args);
 			validateChecklistCliArgs(args);
+			validateSprintsCliArgs(args);
 		}
-		const output = resolveOutputPreferences(args, context);
-		const resolvedContext: CommandContext = { ...context, output };
+		const output = resolveOutputPreferences(args, errorContext);
+		const resolvedContext: CommandContext = { ...errorContext, output };
 		if (
 			isJsonMode(args) &&
 			!isHelpOrVersion(args) &&
 			(isBareConfigInvocation(args) || !hasCommand(args))
 		) {
 			throw new CliError(
-				"A command is required (issue, attachments, checklist, comments, worklogs, links, create, update, transitions, status, search, or config operation)",
+				"A command is required (issue, attachments, checklist, comments, worklogs, links, sprints, create, update, transitions, status, search, or config operation)",
 				1,
 				"INVALID_ARGUMENT",
 			);
@@ -586,8 +741,8 @@ export async function runCli(
 			return;
 		}
 
-		if (isJsonMode(args)) {
-			writeCliJsonError(context, error);
+		if (isJsonMode(args) && errorContext !== undefined) {
+			writeCliJsonError(errorContext, error);
 		}
 
 		throw error;
@@ -716,6 +871,7 @@ const CLI_COMMANDS = new Set([
 	"checklist",
 	"worklogs",
 	"links",
+	"sprints",
 ]);
 
 const CLI_OPTIONS_WITH_VALUES = new Set([

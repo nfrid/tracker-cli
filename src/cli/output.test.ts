@@ -100,6 +100,99 @@ describe("central CLI output", () => {
 		expect(JSON.parse(topLevel.stdout()).data).toBeNull();
 	});
 
+	test("redacts a proxied environment without invoking its getter", () => {
+		const success = output(false);
+		let reads = 0;
+		const environment = new Proxy(
+			Object.defineProperty({}, "YANDEX_TRACKER_TOKEN", {
+				enumerable: false,
+				value: "safe-token",
+			}),
+			{
+				get() {
+					reads += 1;
+					return undefined;
+				},
+			},
+		);
+		Object.defineProperty(success.context, "config", {
+			value: { env: environment },
+		});
+		writeCommandOutput(success.context, { credential: "safe-token" }, true);
+		expect(reads).toBe(0);
+		expect(JSON.parse(success.stdout()).data.credential).toBe("[REDACTED]");
+	});
+
+	test("rejects config and environment accessors before writing success output", () => {
+		for (const kind of ["config", "env"] as const) {
+			const success = output(false);
+			let reads = 0;
+			if (kind === "config") {
+				Object.defineProperty(success.context, "config", {
+					get: () => {
+						reads += 1;
+						return { env: { YANDEX_TRACKER_TOKEN: "secret" } };
+					},
+				});
+			} else {
+				Object.defineProperty(success.context, "config", {
+					value: Object.defineProperty({}, "env", {
+						get: () => {
+							reads += 1;
+							return { YANDEX_TRACKER_TOKEN: "secret" };
+						},
+					}),
+				});
+			}
+			expect(() =>
+				writeCommandOutput(success.context, { token: "secret" }, true),
+			).toThrow(CliError);
+			expect(reads).toBe(0);
+			expect(success.stdout()).toBe("");
+		}
+	});
+
+	test("rejects malformed environment values before writing success output", () => {
+		const success = output(false);
+		Object.defineProperty(success.context, "config", {
+			value: { env: { YANDEX_TRACKER_TOKEN: { leaked: true } } },
+		});
+		expect(() =>
+			writeCommandOutput(success.context, { token: "secret" }, true),
+		).toThrow(CliError);
+		expect(success.stdout()).toBe("");
+	});
+
+	test("supports class config data and ignores inherited environment values", () => {
+		const success = output(false);
+		const inherited = { YANDEX_TRACKER_TOKEN: "inherited-secret" };
+		const environment = Object.create(inherited) as Record<
+			string,
+			string | undefined
+		>;
+		environment.YANDEX_TRACKER_TOKEN = "own-secret";
+		class ContextWithConfig {}
+		Object.defineProperty(ContextWithConfig.prototype, "config", {
+			configurable: true,
+			value: { env: environment },
+		});
+		const context = Object.assign(
+			new ContextWithConfig(),
+			success.context,
+		) as CommandContext;
+		writeCommandOutput(
+			context,
+			{
+				own: "own-secret",
+				inherited: "inherited-secret",
+			},
+			true,
+		);
+		const data = JSON.parse(success.stdout()).data;
+		expect(data.own).toBe("[REDACTED]");
+		expect(data.inherited).toBe("inherited-secret");
+	});
+
 	test("normalizes control bytes and rejects unsafe envelope data atomically", () => {
 		const error = output(false);
 		writeJsonError(error.context, {

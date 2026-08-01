@@ -72,6 +72,10 @@ tracker-cli checklist add BTB-123 --text-file ./check.txt --deadline 2026-01-01T
 tracker-cli checklist edit BTB-123 item-42 --checked --dry-run --json
 tracker-cli checklist delete BTB-123 item-42 --confirm
 tracker-cli checklist clear BTB-123 --confirm
+tracker-cli sprints list --board-id 42 --limit 20
+tracker-cli sprints get 3
+tracker-cli sprints replace BTB-123 --sprint 3 --sprint 2 --dry-run
+tracker-cli sprints clear BTB-123 --confirm
 tracker-cli transitions BTB-123 --json
 tracker-cli status BTB-123 review --resolution fixed
 tracker-cli --format table search --queue BTB --limit 20
@@ -257,6 +261,13 @@ read-then-replace PATCH whose body must contain every checklist item, preserving
 unknown fields and order. This necessarily has a concurrent-edit race between
 the GET and PATCH. `checklist edit --dry-run` therefore prints the GET and an
 honest full-array transform plan rather than pretending to know the PATCH body.
+
+Sprints use the official v3 board and sprint endpoints. `sprints list` performs
+one GET and applies `--limit` locally (default 100, maximum 1,000) without adding
+query pagination. `--board-id` resolves from the CLI, environment, or nearest
+`.tracker.json`; replacing requires one or more unique `--sprint` values, while
+`clear` requires `--confirm` unless `--dry-run` is used. Both mutations support
+exact request dry-runs.
 
 The output helpers and stable JSON error codes are also exported for callers
 that need to consume the same contract in-process. The transport foundation
