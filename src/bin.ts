@@ -182,9 +182,6 @@ function validateCommandArguments(args: string[]): void {
 			...parsed.input,
 			...(parsed.queue === undefined ? {} : { queue: parsed.queue }),
 		};
-		// Preserve the established empty-command error routing; once a create
-		// field is supplied, validate its semantic request before env loading.
-		if (Object.keys(input).length === 0) return;
 		try {
 			buildCreateRequest(input);
 		} catch (error) {

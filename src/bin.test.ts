@@ -66,11 +66,13 @@ describe("bin JSON and human error routing", () => {
 	test("rejects semantic argument errors before the environment loader", async () => {
 		for (const args of [
 			["--json", "issue", "."],
+			["--json", "create"],
 			["--json", "comments", "list", "."],
 			["--json", "status", ".", "open"],
 			["--json", "transitions", "."],
 			["--json", "create", "--summary", "", "--queue", "Q"],
 			["--json", "search", "--query", ""],
+			["--json", "attachments", "."],
 			["--json", "attachments", "list", "I", "--limit=bad"],
 			["--json", "attachments", "download", ".", "7"],
 			["--json", "worklogs", "list", "."],
@@ -760,28 +762,29 @@ describe("bin JSON and human error routing", () => {
 		const errorRunner: CliRunner = async () => {
 			throw new Error("failure\u001b\u007f\u0080\r\n");
 		};
-		const auto = await runMainWithTTY(["create"], errorRunner, true);
+		const validCreate = ["create", "--summary", "S", "--queue", "Q"];
+		const auto = await runMainWithTTY(validCreate, errorRunner, true);
 		expect(auto.stderr).toContain("\u001b[");
 		expect(auto.stderr).toContain("\\u001b");
 		expect(auto.stderr).not.toContain("\u0080");
 		expect(auto.stderr).not.toContain("\r");
 
 		const forced = await runMainWithTTY(
-			["--color", "--format", "pretty", "create"],
+			["--color", "--format", "pretty", ...validCreate],
 			errorRunner,
 			false,
 		);
 		expect(forced.stderr).toContain("\u001b[");
 
 		const never = await runMainWithTTY(
-			["--no-color", "create"],
+			["--no-color", ...validCreate],
 			errorRunner,
 			true,
 		);
 		expect(never.stderr).not.toContain("\u001b[");
 
 		const jsonFormat = await runMainWithTTY(
-			["--color", "--format", "json", "create"],
+			["--color", "--format", "json", ...validCreate],
 			errorRunner,
 			true,
 		);

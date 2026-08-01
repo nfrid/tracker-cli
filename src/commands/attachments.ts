@@ -13,6 +13,7 @@ import {
 	deleteAttachment,
 	downloadAttachment,
 	listAttachments,
+	normalizeAttachmentIdentifier,
 	uploadAttachment,
 	uploadTemporaryAttachment,
 } from "../attachments/index.ts";
@@ -111,7 +112,13 @@ export function validateAttachmentCliArgs(args: string[]): void {
 		normalizeAttachmentFilename(value);
 	}
 
-	if (!operation || !OPERATIONS.has(operation)) return;
+	if (!operation) return;
+	if (!OPERATIONS.has(operation)) {
+		// The one-positional legacy form downloads all attachments for an issue.
+		// Keep bare `attachments` as help, but validate its issue before config.
+		normalizeAttachmentIdentifier(operation);
+		return;
+	}
 	const operationIndex = args.findIndex(
 		(arg, index) => index > commandIndex && arg === operation,
 	);
