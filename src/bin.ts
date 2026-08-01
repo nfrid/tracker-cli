@@ -124,7 +124,7 @@ export async function main(
 }
 
 function shouldLoadEnvironment(args: string[]): boolean {
-	if (args.length === 0) return true;
+	if (args.length === 0) return false;
 	if (isHelpOrVersion(args) || isMutationDryRun(args)) return false;
 	if (isAttachmentsGroupInvocation(args)) return false;
 	if (isCommentsGroupInvocation(args)) return false;

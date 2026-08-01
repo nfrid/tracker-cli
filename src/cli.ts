@@ -759,7 +759,12 @@ export async function runCli(
 				"INVALID_ARGUMENT",
 			);
 		}
-		await createProgram(resolvedContext).parseAsync(args, { from: "user" });
+		const program = createProgram(resolvedContext);
+		if (args.length === 0) {
+			resolvedContext.stdout.write(program.helpInformation());
+			return;
+		}
+		await program.parseAsync(args, { from: "user" });
 	} catch (error) {
 		if (
 			error instanceof CommanderError &&

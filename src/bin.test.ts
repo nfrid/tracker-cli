@@ -535,32 +535,23 @@ describe("bin JSON and human error routing", () => {
 		expect(result.stderr).toBe("");
 	});
 
-	test("redacts human injected env-load failures", async () => {
-		const previous = [
-			Bun.env.YANDEX_TRACKER_TOKEN,
-			Bun.env.YANDEX_TRACKER_ORG_ID,
-			Bun.env.YANDEX_TRACKER_CLOUD_ORG_ID,
-		];
-		Bun.env.YANDEX_TRACKER_TOKEN = "secret-token";
-		Bun.env.YANDEX_TRACKER_ORG_ID = "org/one";
-		Bun.env.YANDEX_TRACKER_CLOUD_ORG_ID = "cloud two";
-		const result = await runMain([], async () => {
-			throw new Error("token=secret-token org=org/one cloud=cloud two");
-		});
-		for (const [key, value] of [
-			["YANDEX_TRACKER_TOKEN", previous[0]],
-			["YANDEX_TRACKER_ORG_ID", previous[1]],
-			["YANDEX_TRACKER_CLOUD_ORG_ID", previous[2]],
-		] as const) {
-			if (value === undefined) delete Bun.env[key];
-			else Bun.env[key] = value;
-		}
-		expect(result.exitCode).not.toBe(0);
-		expect(result.stdout).toBe("");
-		expect(result.stderr).toContain("token=");
-		expect(result.stderr).not.toContain("token=secret-token");
-		expect(result.stderr).not.toContain("org/one");
-		expect(result.stderr).not.toContain("cloud two");
+	test("bare root help skips env loading and writes exactly once", async () => {
+		let loads = 0;
+		const result = await runMain(
+			[],
+			async () => {
+				loads += 1;
+				throw new Error("root help must not load env");
+			},
+			async (args, context) => runCli(args, context),
+		);
+		expect(result.exitCode).toBe(0);
+		expect(loads).toBe(0);
+		expect(result.stdout).toContain("Usage: tracker-cli [options] [command]");
+		expect(
+			result.stdout.match(/Usage: tracker-cli \[options\] \[command\]/g),
+		).toHaveLength(1);
+		expect(result.stderr).toBe("");
 	});
 
 	test("keeps human argument errors on stderr", async () => {

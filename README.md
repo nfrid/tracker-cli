@@ -281,10 +281,15 @@ The sprint API exposes `listBoardSprints`, `getSprint`, `replaceIssueSprints`, a
 `clearIssueSprints`; sprint mutations should be used only when the caller has
 explicitly selected the intended issue and sprint IDs.
 
-Integration tests are credential-gated and read-only by default. Run the policy
-probe with `bun run integration`; live mutation integration additionally requires
-`TRACKER_INTEGRATION=1`, `TRACKER_INTEGRATION_MUTATIONS=1`, and a designated
-`TRACKER_INTEGRATION_QUEUE`. Ordinary unit tests never make live Tracker calls.
+Integration tests are credential-gated and read-only by default. Run the
+read-only probe with `TRACKER_INTEGRATION=1` and
+`TRACKER_INTEGRATION_ISSUE=BTB-123`, then run `bun run integration`; it skips
+without the explicit issue key and never prints
+issue data or credentials. Credentials require `YANDEX_TRACKER_TOKEN` plus
+`YANDEX_TRACKER_ORG_ID` or `YANDEX_TRACKER_CLOUD_ORG_ID`. Live mutation
+integration additionally requires `TRACKER_INTEGRATION_MUTATIONS=1` and a
+designated `TRACKER_INTEGRATION_QUEUE`; the probe itself never mutates.
+Ordinary unit tests never make live Tracker calls.
 
 The output helpers and stable JSON error codes are also exported for callers
 that need to consume the same contract in-process. The transport foundation

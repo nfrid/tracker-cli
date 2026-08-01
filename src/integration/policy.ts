@@ -18,7 +18,8 @@ export function getIntegrationPolicy(
 	const requested = environment.TRACKER_INTEGRATION === "1";
 	const hasCredentials = Boolean(
 		environment.YANDEX_TRACKER_TOKEN?.trim() &&
-			environment.YANDEX_TRACKER_ORG_ID?.trim(),
+			(environment.YANDEX_TRACKER_ORG_ID?.trim() ||
+				environment.YANDEX_TRACKER_CLOUD_ORG_ID?.trim()),
 	);
 	const queue = environment.TRACKER_INTEGRATION_QUEUE?.trim() || undefined;
 	if (!requested) {
