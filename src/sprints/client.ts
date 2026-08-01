@@ -56,10 +56,11 @@ const REQUEST_CONTROL_KEYS = [
 /** A v3-only adapter that leaves the legacy TrackerClient unchanged. */
 export class TrackerSprintClient implements SprintsRequestClient {
 	readonly baseUrl: string;
+	private readonly config: TrackerConfig;
 
-	constructor(private readonly config: TrackerConfig) {
-		validateConfig(config, "Sprints config");
-		this.baseUrl = config.baseUrl;
+	constructor(config: TrackerConfig) {
+		this.config = snapshotTrackerConfig(config, "Sprints config");
+		this.baseUrl = this.config.baseUrl;
 	}
 
 	request<T>(
@@ -191,7 +192,6 @@ function resolveClient(options: Record<string, unknown>): SprintsRequestClient {
 		configValue.present && configValue.value !== undefined
 			? (configValue.value as TrackerConfig)
 			: getTrackerConfig();
-	validateConfig(config, "Sprints config");
 	return createSprintClient(config);
 }
 
@@ -299,8 +299,7 @@ function assertServiceOptions(
 	}
 	const config = readDataProperty(value, "config");
 	if (config.present && config.value !== undefined) {
-		validateConfig(config.value, `${label}.config`);
-		normalized.config = config.value;
+		normalized.config = snapshotTrackerConfig(config.value, `${label}.config`);
 	}
 	const client = readDataProperty(value, "client");
 	if (client.present && client.value !== undefined) {
@@ -537,10 +536,7 @@ function rejectAuthHeader(
 		throw invalidArgument(`${label} contains an authentication header.`);
 }
 
-function validateConfig(
-	value: unknown,
-	label: string,
-): asserts value is TrackerConfig {
+function snapshotTrackerConfig(value: unknown, label: string): TrackerConfig {
 	try {
 		if (value === null || typeof value !== "object" || Array.isArray(value))
 			throw invalidArgument(`${label} is invalid.`);
@@ -598,19 +594,30 @@ function validateConfig(
 		)
 			throw invalidArgument(`${label} board ID is invalid.`);
 		const status = required("statusMap");
-		if (status !== undefined) validateStatusMap(status, label);
+		const result = Object.create(null) as Record<string, unknown>;
+		for (const key of keys as string[]) {
+			result[key] =
+				key === "statusMap" && status !== undefined
+					? snapshotStatusMap(status, label)
+					: descriptors.get(key)?.value;
+		}
+		return result as TrackerConfig;
 	} catch (error) {
 		if (error instanceof CliError) throw error;
 		throw invalidArgument(`${label} is invalid.`);
 	}
 }
 
-function validateStatusMap(value: unknown, label: string): void {
+function snapshotStatusMap(
+	value: unknown,
+	label: string,
+): Record<string, string> {
 	if (value === null || typeof value !== "object" || Array.isArray(value))
 		throw invalidArgument(`${label} status map is invalid.`);
 	const prototype = Object.getPrototypeOf(value);
 	if (prototype !== Object.prototype && prototype !== null)
 		throw invalidArgument(`${label} status map is invalid.`);
+	const result = Object.create(null) as Record<string, string>;
 	const keys = Reflect.ownKeys(value);
 	for (const key of keys) {
 		if (typeof key !== "string" || !isSafeConfigString(key))
@@ -622,7 +629,9 @@ function validateStatusMap(value: unknown, label: string): void {
 			!isSafeConfigString(descriptor.value)
 		)
 			throw invalidArgument(`${label} status map is invalid.`);
+		result[key] = descriptor.value;
 	}
+	return result;
 }
 
 function isSafeBaseUrl(value: unknown): value is string {

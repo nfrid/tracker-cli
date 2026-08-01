@@ -100,6 +100,21 @@ describe("central CLI output", () => {
 		expect(JSON.parse(topLevel.stdout()).data).toBeNull();
 	});
 
+	test("does not invoke a context config accessor during redaction", () => {
+		const success = output(false);
+		let reads = 0;
+		Object.defineProperty(success.context, "config", {
+			get: () => {
+				reads += 1;
+				throw new Error("config getter invoked");
+			},
+		});
+		writeCommandOutput(success.context, { token: "visible" }, true);
+		writeJsonError(success.context, { code: "API_ERROR", message: "failure" });
+		expect(reads).toBe(0);
+		expect(success.stdout().match(/"schemaVersion"/g)).toHaveLength(2);
+	});
+
 	test("normalizes control bytes and rejects unsafe envelope data atomically", () => {
 		const error = output(false);
 		writeJsonError(error.context, {

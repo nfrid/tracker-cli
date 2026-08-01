@@ -561,6 +561,36 @@ function configArgs(
 	];
 }
 
+function snapshotCommandContext(context: CommandContext): CommandContext {
+	try {
+		const stdout = Object.getOwnPropertyDescriptor(context, "stdout");
+		const stderr = Object.getOwnPropertyDescriptor(context, "stderr");
+		if (
+			stdout === undefined ||
+			stderr === undefined ||
+			!("value" in stdout) ||
+			!("value" in stderr)
+		)
+			throw new Error();
+		const result: CommandContext = {
+			stdout: stdout.value,
+			stderr: stderr.value,
+		};
+		const config = Object.getOwnPropertyDescriptor(context, "config");
+		if (config !== undefined) {
+			if (!("value" in config)) throw new Error();
+			result.config = config.value;
+		}
+		return result;
+	} catch {
+		throw new CliError(
+			"Command context configuration is invalid.",
+			1,
+			"INVALID_ARGUMENT",
+		);
+	}
+}
+
 export async function runCli(
 	args: string[],
 	context: CommandContext = {
@@ -575,22 +605,9 @@ export async function runCli(
 			validateChecklistCliArgs(args);
 			validateSprintsCliArgs(args);
 		}
-		const output = resolveOutputPreferences(args, context);
-		const resolvedContext: CommandContext = {
-			stdout: context.stdout,
-			stderr: context.stderr,
-			output,
-		};
-		const configDescriptor = Object.getOwnPropertyDescriptor(context, "config");
-		if (configDescriptor !== undefined) {
-			if (!("value" in configDescriptor))
-				throw new CliError(
-					"Command context configuration is invalid.",
-					1,
-					"INVALID_ARGUMENT",
-				);
-			resolvedContext.config = configDescriptor.value;
-		}
+		const safeContext = snapshotCommandContext(context);
+		const output = resolveOutputPreferences(args, safeContext);
+		const resolvedContext: CommandContext = { ...safeContext, output };
 		if (
 			isJsonMode(args) &&
 			!isHelpOrVersion(args) &&

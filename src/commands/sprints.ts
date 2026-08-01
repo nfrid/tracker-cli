@@ -516,9 +516,6 @@ function snapshotPlainData(value: unknown, label: string): unknown {
 		if (active.has(input)) throw invalidContextConfig();
 		active.add(input);
 		try {
-			const prototype = Object.getPrototypeOf(input);
-			if (prototype !== Object.prototype && prototype !== null)
-				throw invalidContextConfig();
 			const result = Object.create(null) as Record<string, unknown>;
 			const keys = Reflect.ownKeys(input);
 			for (const key of keys) {

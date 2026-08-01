@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
 	clearIssueSprints,
+	createSprintClient,
 	getSprint,
 	listBoardSprints,
 	replaceIssueSprints,
+	TrackerSprintClient,
 } from "./index.ts";
 
 const config = {
@@ -15,6 +17,44 @@ const config = {
 };
 
 describe("sprint service adapter", () => {
+	test("snapshots proxied TrackerConfig before class storage and transport", async () => {
+		const originalFetch = globalThis.fetch;
+		let reads = 0;
+		let request: Request | undefined;
+		globalThis.fetch = (async (input, init) => {
+			request = new Request(String(input), init);
+			return Response.json({ id: 1 });
+		}) as typeof fetch;
+		const target = {
+			...config,
+			baseUrl: "https://safe.test/v2",
+			token: "safe-token",
+			orgId: "safe-org",
+		};
+		const proxied = new Proxy(target, {
+			get(current, key, receiver) {
+				reads += 1;
+				if (key === "baseUrl") return "https://evil.test/v2";
+				if (key === "token") return "evil-token";
+				if (key === "orgId") return "evil-org";
+				return Reflect.get(current, key, receiver);
+			},
+		});
+		try {
+			expect(createSprintClient(proxied).baseUrl).toBe("https://safe.test/v2");
+			expect(new TrackerSprintClient(proxied).baseUrl).toBe(
+				"https://safe.test/v2",
+			);
+			await getSprint("1", { config: proxied });
+			expect(reads).toBe(0);
+			expect(request?.url).toBe("https://safe.test/v3/sprints/1");
+			expect(request?.headers.get("authorization")).toBe("OAuth safe-token");
+			expect(request?.headers.get("x-org-id")).toBe("safe-org");
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
 	test("uses exact v3 paths, auth, body, local cap, and no query", async () => {
 		const originalFetch = globalThis.fetch;
 		const calls: Array<{
@@ -248,6 +288,13 @@ describe("sprint service adapter", () => {
 			maxRetries: undefined,
 			controls: { maxRetries: 0 },
 			request: { maxRetries: 2 },
+		});
+		expect(received?.maxRetries).toBe(0);
+		await listBoardSprints(1, {
+			client,
+			maxRetries: 0,
+			controls: { maxRetries: 2 },
+			request: { maxRetries: 1 },
 		});
 		expect(received?.maxRetries).toBe(0);
 		for (const bad of [

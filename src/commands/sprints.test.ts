@@ -150,8 +150,8 @@ describe("sprints CLI", () => {
 		};
 		try {
 			for (const args of [
-				["--json", "sprints", "list", "--board-id", "root"],
-				["sprints", "--json", "list", "--board-id", "group"],
+				["--board-id", "root", "--json", "sprints", "list"],
+				["sprints", "--board-id", "group", "--json", "list"],
 				["sprints", "list", "--json", "--board-id", "leaf"],
 			]) {
 				const result = context();
@@ -208,23 +208,50 @@ describe("sprints CLI", () => {
 				return Response.json([{ id: 1 }]);
 			}) as typeof fetch;
 			try {
-				for (const args of [
-					["sprints", "list"],
-					["--board-id", "3", "sprints", "list"],
-				]) {
-					const result = context();
-					result.streams.config = {
-						cwd: nested,
-						env: { ...envForTests(), YANDEX_TRACKER_BOARD_ID: "2" },
-					};
-					await runCli(args, result.streams);
-				}
+				const projectOnly = context();
+				projectOnly.streams.config = { cwd: nested, env: envForTests() };
+				await runCli(["sprints", "list"], projectOnly.streams);
+				const environment = context();
+				environment.streams.config = {
+					cwd: nested,
+					env: { ...envForTests(), YANDEX_TRACKER_BOARD_ID: "2" },
+				};
+				await runCli(["sprints", "list"], environment.streams);
+				const explicit = context();
+				explicit.streams.config = {
+					cwd: nested,
+					env: { ...envForTests(), YANDEX_TRACKER_BOARD_ID: "2" },
+				};
+				await runCli(["--board-id", "3", "sprints", "list"], explicit.streams);
 				expect(seen).toEqual([
+					"https://tracker.test/v3/boards/1/sprints",
 					"https://tracker.test/v3/boards/2/sprints",
 					"https://tracker.test/v3/boards/3/sprints",
 				]);
+				class ConfigHolder {
+					env = { ...envForTests(), YANDEX_TRACKER_BOARD_ID: "4" };
+				}
+				const classContext = context();
+				classContext.streams.config = new ConfigHolder() as never;
+				await runCli(["sprints", "list"], classContext.streams);
+				expect(seen.at(-1)).toBe("https://tracker.test/v3/boards/4/sprints");
 			} finally {
 				globalThis.fetch = originalFetch;
+			}
+			const missingRoot = mkdtempSync(
+				join(process.env.TMPDIR ?? "/tmp", "tracker-sprints-missing-"),
+			);
+			try {
+				const missing = context();
+				missing.streams.config = {
+					cwd: missingRoot,
+					env: envForTests(),
+				};
+				await expect(
+					runCli(["--json", "sprints", "list"], missing.streams),
+				).rejects.toMatchObject({ code: "CONFIG_ERROR" });
+			} finally {
+				rmSync(missingRoot, { recursive: true, force: true });
 			}
 			let reads = 0;
 			const bad = context();
