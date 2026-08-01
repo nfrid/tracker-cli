@@ -9,6 +9,8 @@ import {
 	isHelpOrVersion,
 	isJsonMode,
 	runCli,
+	snapshotCommandContext,
+	snapshotContextStreams,
 	validateOutputOptions,
 } from "./cli.ts";
 import { validateAttachmentCliArgs } from "./commands/attachments.ts";
@@ -37,23 +39,37 @@ export async function main(
 	run: CliRunner = runCli,
 ): Promise<number> {
 	const json = isJsonMode(args);
+	let errorContext: CommandContext | undefined;
+	try {
+		errorContext = isHelpOrVersion(args)
+			? snapshotContextStreams(streams)
+			: snapshotCommandContext(streams);
+	} catch {
+		try {
+			errorContext = snapshotContextStreams(streams);
+		} catch {
+			errorContext = undefined;
+		}
+	}
 	try {
 		validateOutputOptions(args);
 	} catch (error) {
-		if (json) writeCliJsonError(streams, error);
-		else
-			streams.stderr.write(
-				`${formatCliError(error, { ...cliErrorOptions(args, streams), color: "never" })}\n`,
+		if (json && errorContext !== undefined)
+			writeCliJsonError(errorContext, error);
+		else if (errorContext !== undefined)
+			errorContext.stderr.write(
+				`${formatCliError(error, { ...cliErrorOptions(args, errorContext), color: "never" })}\n`,
 			);
 		return getCliExitCode(error);
 	}
 	try {
 		validateMutationPreflight(args);
 	} catch (error) {
-		if (json) writeCliJsonError(streams, error);
-		else
-			streams.stderr.write(
-				`${formatCliError(error, { ...cliErrorOptions(args, streams), color: "never" })}\n`,
+		if (json && errorContext !== undefined)
+			writeCliJsonError(errorContext, error);
+		else if (errorContext !== undefined)
+			errorContext.stderr.write(
+				`${formatCliError(error, { ...cliErrorOptions(args, errorContext), color: "never" })}\n`,
 			);
 		return getCliExitCode(error);
 	}
@@ -75,10 +91,11 @@ export async function main(
 			1,
 			"CONFIG_ERROR",
 		);
-		if (json) writeCliJsonError(streams, configError);
-		else
-			streams.stderr.write(
-				`${formatCliError(error, cliErrorOptions(args, streams))}\n`,
+		if (json && errorContext !== undefined)
+			writeCliJsonError(errorContext, configError);
+		else if (errorContext !== undefined)
+			errorContext.stderr.write(
+				`${formatCliError(error, cliErrorOptions(args, errorContext))}\n`,
 			);
 		return getCliExitCode(configError);
 	}
@@ -86,9 +103,9 @@ export async function main(
 		await run(args, streams);
 		return 0;
 	} catch (error) {
-		if (!json)
-			streams.stderr.write(
-				`${formatCliError(error, cliErrorOptions(args, streams))}\n`,
+		if (!json && errorContext !== undefined)
+			errorContext.stderr.write(
+				`${formatCliError(error, cliErrorOptions(args, errorContext))}\n`,
 			);
 		return getCliExitCode(error);
 	}

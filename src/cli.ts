@@ -653,7 +653,9 @@ function findContextConfig(context: object): unknown {
 	return undefined;
 }
 
-function snapshotCommandContext(context: CommandContext): CommandContext {
+export function snapshotContextStreams(
+	context: CommandContext,
+): CommandContext {
 	try {
 		if (context === null || typeof context !== "object") throw new Error();
 		const stdout = Object.getOwnPropertyDescriptor(context, "stdout");
@@ -665,9 +667,25 @@ function snapshotCommandContext(context: CommandContext): CommandContext {
 			!("value" in stderr)
 		)
 			throw new Error();
+		return { stdout: stdout.value, stderr: stderr.value };
+	} catch {
+		throw new CliError(
+			"Command context configuration is invalid.",
+			1,
+			"INVALID_ARGUMENT",
+		);
+	}
+}
+
+export function snapshotCommandContext(
+	context: CommandContext,
+	streams?: CommandContext,
+): CommandContext {
+	try {
+		const trustedStreams = streams ?? snapshotContextStreams(context);
 		const result: CommandContext = {
-			stdout: stdout.value,
-			stderr: stderr.value,
+			stdout: trustedStreams.stdout,
+			stderr: trustedStreams.stderr,
 		};
 		const config = snapshotContextConfig(findContextConfig(context));
 		if (config !== undefined) result.config = config;
@@ -688,8 +706,12 @@ export async function runCli(
 		stderr: process.stderr,
 	},
 ): Promise<void> {
-	const errorContext = snapshotCommandContext(context);
+	let errorContext: CommandContext | undefined;
 	try {
+		errorContext = snapshotContextStreams(context);
+		if (!isHelpOrVersion(args))
+			errorContext = snapshotCommandContext(context, errorContext);
+		if (errorContext === undefined) throw new Error();
 		validateOutputOptions(args);
 		if (!isHelpOrVersion(args)) {
 			validateAttachmentCliArgs(args);
@@ -719,7 +741,7 @@ export async function runCli(
 			return;
 		}
 
-		if (isJsonMode(args)) {
+		if (isJsonMode(args) && errorContext !== undefined) {
 			writeCliJsonError(errorContext, error);
 		}
 

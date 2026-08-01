@@ -147,6 +147,27 @@ describe("runCli", () => {
 		}
 	});
 
+	test("writes one generic JSON error when full context snapshot fails", async () => {
+		const output = createOutput();
+		let reads = 0;
+		Object.defineProperty(output.context, "config", {
+			get: () => {
+				reads += 1;
+				throw new Error("config getter invoked");
+			},
+		});
+		await expect(
+			runCli(["--json", "sprints", "list"], output.context),
+		).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+		expect(reads).toBe(0);
+		expect(output.stdout().match(/"schemaVersion"/g)).toHaveLength(1);
+		expect(JSON.parse(output.stdout())).toMatchObject({
+			schemaVersion: 1,
+			ok: false,
+			error: { code: "INVALID_ARGUMENT" },
+		});
+	});
+
 	test("maps invalid CLI config overrides to one JSON argument error", async () => {
 		for (const args of [
 			["--json", "config", "show", "--board-id", "nope"],
@@ -347,6 +368,30 @@ describe("runCli", () => {
 			data: null,
 		});
 		expect(output.stderr()).toBe("");
+	});
+
+	test("help and version snapshot streams without inspecting config", async () => {
+		for (const args of [["--json", "--help"], ["--version"]]) {
+			const output = createOutput();
+			let reads = 0;
+			Object.defineProperty(output.context, "config", {
+				get: () => {
+					reads += 1;
+					throw new Error("config getter invoked");
+				},
+			});
+			await runCli(args, output.context);
+			expect(reads).toBe(0);
+			expect(output.stdout()).not.toBe("");
+			expect(output.stderr()).toBe("");
+		}
+
+		const malformed = createOutput();
+		Object.defineProperty(malformed.context, "config", {
+			value: { env: { [Symbol("polluted")]: "secret" } },
+		});
+		await runCli(["--json", "--help"], malformed.context);
+		expect(malformed.stdout()).not.toBe("");
 	});
 
 	test("routes help to stdout without diagnostics", async () => {

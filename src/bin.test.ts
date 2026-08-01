@@ -19,6 +19,50 @@ type CliProcessResult = {
 const binPath = new URL("./bin.ts", import.meta.url).pathname;
 
 describe("bin JSON and human error routing", () => {
+	test("keeps preflight errors when full context snapshot fails", async () => {
+		let stdout = "";
+		let stderr = "";
+		let reads = 0;
+		let loads = 0;
+		const streams: CommandContext = {
+			stdout: {
+				write(value) {
+					stdout += String(value);
+					return true;
+				},
+			},
+			stderr: {
+				write(value) {
+					stderr += String(value);
+					return true;
+				},
+			},
+		};
+		Object.defineProperty(streams, "config", {
+			get: () => {
+				reads += 1;
+				throw new Error("config getter invoked");
+			},
+		});
+		const exitCode = await main(
+			["--json", "sprints", "list", "--limit", "bad"],
+			async () => {
+				loads += 1;
+			},
+			streams,
+		);
+		expect(exitCode).not.toBe(0);
+		expect(loads).toBe(0);
+		expect(reads).toBe(0);
+		expect(stderr).toBe("");
+		expect(stdout.match(/"schemaVersion"/g)).toHaveLength(1);
+		expect(JSON.parse(stdout)).toMatchObject({
+			schemaVersion: 1,
+			ok: false,
+			error: { code: "INVALID_ARGUMENT" },
+		});
+	});
+
 	test("recognizes worklog group help and preflights required mutation values", async () => {
 		expect(isWorklogsGroupInvocation(["worklogs"])).toBe(true);
 		expect(isWorklogsGroupInvocation(["worklogs", "--json"])).toBe(true);
