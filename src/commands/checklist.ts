@@ -225,8 +225,8 @@ export function registerChecklistCommands(
 }
 
 export function validateChecklistCliArgs(args: string[]): void {
-	const commandIndex = args.indexOf("checklist");
-	if (commandIndex < 0) return;
+	const commandIndex = findChecklistCommandIndex(args);
+	if (commandIndex === undefined) return;
 	const rest = args.slice(commandIndex + 1);
 	const located = findChecklistOperation(rest);
 	if (located === undefined) return;
@@ -653,6 +653,24 @@ const CHECKLIST_DISCOVERY_VALUE_OPTIONS = new Set([
 	"--deadline-type",
 	"--description",
 ]);
+
+function findChecklistCommandIndex(args: string[]): number | undefined {
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === undefined) continue;
+		if (CHECKLIST_DISCOVERY_VALUE_OPTIONS.has(arg)) {
+			index += 1;
+			continue;
+		}
+		if (arg.startsWith("--")) {
+			const name = arg.slice(0, arg.indexOf("="));
+			if (CHECKLIST_DISCOVERY_VALUE_OPTIONS.has(name)) continue;
+			continue;
+		}
+		return arg === "checklist" ? index : undefined;
+	}
+	return undefined;
+}
 
 function findChecklistOperation(args: string[]): [string, number] | undefined {
 	for (let index = 0; index < args.length; index += 1) {

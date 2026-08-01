@@ -42,8 +42,8 @@ const ATTACHMENT_VALUE_OPTIONS = new Set([
 
 /** Validate attachment options and request identifiers before env loading. */
 export function validateAttachmentCliArgs(args: string[]): void {
-	const commandIndex = args.indexOf("attachments");
-	if (commandIndex < 0) return;
+	const commandIndex = findAttachmentCommandIndex(args);
+	if (commandIndex === undefined) return;
 	const positional: string[] = [];
 	for (let index = commandIndex; index < args.length; index += 1) {
 		const arg = args[index];
@@ -154,6 +154,24 @@ export function validateAttachmentCliArgs(args: string[]): void {
 			"INVALID_ARGUMENT",
 		);
 	}
+}
+
+function findAttachmentCommandIndex(args: string[]): number | undefined {
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === undefined) continue;
+		if (ATTACHMENT_VALUE_OPTIONS.has(arg)) {
+			index += 1;
+			continue;
+		}
+		if (
+			[...ATTACHMENT_VALUE_OPTIONS].some((name) => arg.startsWith(`${name}=`))
+		)
+			continue;
+		if (arg.startsWith("-")) continue;
+		return arg === "attachments" ? index : undefined;
+	}
+	return undefined;
 }
 
 function stripAttachmentOutputOptions(args: string[]): string[] {

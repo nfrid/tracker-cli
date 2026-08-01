@@ -75,9 +75,22 @@ describe("bin JSON and human error routing", () => {
 			["--json", "attachments", "."],
 			["--json", "attachments", "list", "I", "--limit=bad"],
 			["--json", "attachments", "download", ".", "7"],
+			["--json", "--queue", "attachments", "attachments", "list", "."],
+			["--json", "--queue", "attachments", "attachments", "."],
 			["--json", "worklogs", "list", "."],
 			["--json", "links", "list", "."],
 			["--json", "checklist", "list", "."],
+			["--json", "--queue", "checklist", "checklist", "list", "."],
+			[
+				"--json",
+				"--status-map",
+				"{}",
+				"status",
+				"I",
+				"open",
+				"--status-map",
+				"bad",
+			],
 			["--json", "sprints", "get", "."],
 		]) {
 			let loads = 0;

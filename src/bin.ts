@@ -216,8 +216,8 @@ function validateCommandArguments(args: string[]): void {
 		}
 	} else if (command === "status") {
 		const parsed = parseStatusArgs(tail);
-		const statusMap = readOptionValue(args, "--status-map");
-		if (statusMap !== undefined) parseStatusMapArgument(statusMap);
+		for (const statusMap of readOptionValues(args, "--status-map"))
+			parseStatusMapArgument(statusMap);
 		validateOpaqueCliIdentifier(parsed.issueKey, "Issue key");
 		normalizeWorkflowString(parsed.target, "Status target");
 		if (parsed.resolution !== undefined)
@@ -675,13 +675,23 @@ function missingAttachmentArgument(name: "issue" | "file-id"): CliError {
 	);
 }
 
-function readOptionValue(args: string[], name: string): string | undefined {
+function readOptionValues(args: string[], name: string): string[] {
+	const values: string[] = [];
 	for (let index = 0; index < args.length; index += 1) {
 		const arg = args[index];
-		if (arg === name) return args[index + 1];
-		if (arg?.startsWith(`${name}=`)) return arg.slice(name.length + 1);
+		if (arg === name) {
+			const value = args[index + 1];
+			if (value !== undefined) values.push(value);
+			index += 1;
+		} else if (arg?.startsWith(`${name}=`)) {
+			values.push(arg.slice(name.length + 1));
+		}
 	}
-	return undefined;
+	return values;
+}
+
+function readOptionValue(args: string[], name: string): string | undefined {
+	return readOptionValues(args, name)[0];
 }
 
 function hasOptionValue(args: string[], name: string): boolean {
