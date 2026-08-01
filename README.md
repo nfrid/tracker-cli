@@ -262,7 +262,9 @@ CLI bin remains available for direct and agent workflows.
 
 Checklist list requests use the exact collection path without invented pagination
 query parameters; the client validates one response, applies the requested local
-limit, and caps reads at 1,000. Checklist item deadlines require an exact calendar
+limit, and caps reads at 1,000. The CLI omits redundant `textHtml` from checklist
+list output while the programmatic client preserves it and all other unknown fields
+for full-array edit round trips. Checklist item deadlines require an exact calendar
 datetime with a timezone and one of `date` or `quarter`; the spelling is preserved.
 Checklist edits use a
 read-then-replace PATCH whose body must contain every checklist item, preserving

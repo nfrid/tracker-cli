@@ -57,12 +57,22 @@ describe("checklist service adapter", () => {
 				});
 			return new Response(
 				JSON.stringify([
-					{ id: "a", text: "A", checked: false, unknown: { nested: [true] } },
+					{
+						id: "a",
+						text: "A",
+						textHtml: "<p>A</p>",
+						checked: false,
+						unknown: { nested: [true] },
+					},
 				]),
 			);
 		}) as typeof fetch;
 		const items = await listChecklistItems("Q/1", { config, limit: 10 });
-		expect(items[0]).toMatchObject({ id: "a", unknown: { nested: [true] } });
+		expect(items[0]).toMatchObject({
+			id: "a",
+			textHtml: "<p>A</p>",
+			unknown: { nested: [true] },
+		});
 		const mutation = await editChecklistItem(
 			"Q/1",
 			"a",
@@ -89,7 +99,7 @@ describe("checklist service adapter", () => {
 			[
 				"PATCH",
 				"https://tracker.example/v3/issues/Q%2F1/checklistItems/a",
-				'[{"id":"a","text":"A","checked":true,"unknown":{"nested":[true]}}]',
+				'[{"id":"a","text":"A","checked":true,"textHtml":"<p>A</p>","unknown":{"nested":[true]}}]',
 			],
 		]);
 	});

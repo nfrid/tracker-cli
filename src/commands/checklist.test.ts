@@ -106,7 +106,13 @@ describe("checklist CLI", () => {
 			});
 			if (request.method === "GET")
 				return Response.json([
-					{ id: "a", text: "A", checked: false, unknown: { keep: true } },
+					{
+						id: "a",
+						text: "A",
+						textHtml: "<p>A</p>",
+						checked: false,
+						unknown: { keep: true },
+					},
 				]);
 			return Response.json({ id: 1, key: "Q-1" });
 		}) as typeof fetch;
@@ -117,6 +123,7 @@ describe("checklist CLI", () => {
 			YANDEX_TRACKER_STATUS_MAP: '{"review":"Ready"}',
 		};
 		try {
+			const outputs: string[] = [];
 			for (const args of [
 				["--json", "checklist", "list", "Q/1"],
 				["checklist", "--json", "add", "Q/1", "--text", "A"],
@@ -129,7 +136,15 @@ describe("checklist CLI", () => {
 				expect(code).toBe(0);
 				expect(result.read().stderr).toBe("");
 				expect(result.read().stdout).toContain('"ok": true');
+				outputs.push(result.read().stdout);
 			}
+			const listed = JSON.parse(outputs[0] ?? "null");
+			expect(listed.data[0]).toEqual({
+				id: "a",
+				text: "A",
+				checked: false,
+				unknown: { keep: true },
+			});
 			expect(calls.map((call) => [call.method, call.url])).toEqual([
 				["GET", "https://tracker.example/v3/issues/Q%2F1/checklistItems"],
 				["POST", "https://tracker.example/v3/issues/Q%2F1/checklistItems"],
@@ -139,10 +154,24 @@ describe("checklist CLI", () => {
 				["DELETE", "https://tracker.example/v3/issues/Q%2F1/checklistItems"],
 			]);
 			expect(calls[1]?.body).toBe('{"text":"A"}');
-			expect(calls[3]?.body).toContain('"checked":true');
+			expect(JSON.parse(calls[3]?.body ?? "null")).toEqual([
+				{
+					id: "a",
+					text: "A",
+					textHtml: "<p>A</p>",
+					checked: true,
+					unknown: { keep: true },
+				},
+			]);
 			globalThis.fetch = (async () =>
 				Response.json([
-					{ id: "a", text: "A", checked: false },
+					{
+						id: "a",
+						text: "A",
+						textHtml: "<p>A</p>",
+						checked: false,
+						unknown: { keep: true },
+					},
 				])) as unknown as typeof fetch;
 			for (const args of [
 				["--format", "json", "checklist", "list", "Q"],
@@ -153,7 +182,12 @@ describe("checklist CLI", () => {
 				const code = await main(args, async () => {}, result.streams, runCli);
 				expect(code).toBe(0);
 				expect(result.read().stderr).toBe("");
-				expect(result.read().stdout).toContain('"id": "a"');
+				expect(JSON.parse(result.read().stdout)[0]).toEqual({
+					id: "a",
+					text: "A",
+					checked: false,
+					unknown: { keep: true },
+				});
 			}
 		} finally {
 			globalThis.fetch = originalFetch;

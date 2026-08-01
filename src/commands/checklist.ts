@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { type Command as CommanderCommand, Option } from "commander";
 import type {
+	ChecklistItem,
 	ChecklistItemInput,
 	EditChecklistItemInput,
 } from "../checklists/index.ts";
@@ -514,12 +515,27 @@ async function runList(args: string[], context: CommandContext): Promise<void> {
 	const config = validateTrackerConfig(
 		resolveTrackerConfig(context.config).config,
 	);
+	const items = await listChecklistItems(parsed.issue, {
+		config,
+		limit: parsed.limit,
+	});
 	writeCommandOutput(
 		context,
-		await listChecklistItems(parsed.issue, { config, limit: parsed.limit }),
+		projectChecklistItemsForOutput(items),
 		parsed.json,
 	);
 }
+
+function projectChecklistItemsForOutput(
+	items: readonly ChecklistItem[],
+): ChecklistItem[] {
+	return items.map((item) => {
+		const projected = { ...item };
+		Reflect.deleteProperty(projected, "textHtml");
+		return projected;
+	});
+}
+
 async function runAdd(args: string[], context: CommandContext): Promise<void> {
 	const parsed = parseChecklistMutationArgs(args, "add");
 	const built = buildAddChecklistItemRequest(
