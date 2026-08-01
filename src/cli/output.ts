@@ -249,14 +249,13 @@ function contextEnvironment(context: CommandContext): Environment | undefined {
 function snapshotEnvironment(value: object): Environment {
 	const snapshot = Object.create(null) as Environment;
 	for (const key of Reflect.ownKeys(value)) {
-		if (typeof key !== "string") continue;
+		if (typeof key !== "string") throw invalidOutputContext();
 		const descriptor = Object.getOwnPropertyDescriptor(value, key);
 		if (descriptor === undefined || !("value" in descriptor))
 			throw invalidOutputContext();
 		const item = descriptor.value;
 		if (item !== undefined && typeof item !== "string")
 			throw invalidOutputContext();
-		if (!descriptor.enumerable) continue;
 		Object.defineProperty(snapshot, key, {
 			configurable: true,
 			enumerable: true,

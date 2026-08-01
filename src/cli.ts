@@ -39,6 +39,7 @@ import {
 	registerWorklogsCommands,
 	worklogsCommand,
 } from "./commands/worklogs.ts";
+import type { Environment } from "./config.ts";
 import { CliError } from "./errors.ts";
 import { TrackerApiError } from "./tracker/client.ts";
 
@@ -561,8 +562,100 @@ function configArgs(
 	];
 }
 
+type SnapshotRecord = Record<string, unknown>;
+
+type DataDescriptor = PropertyDescriptor & { value: unknown };
+
+function captureOwnDataDescriptors(
+	value: unknown,
+	allowed: ReadonlySet<string> | undefined,
+): Map<string, DataDescriptor> {
+	if (value === null || typeof value !== "object" || Array.isArray(value))
+		throw new Error();
+	const descriptors = new Map<string, DataDescriptor>();
+	for (const key of Reflect.ownKeys(value)) {
+		if (typeof key !== "string" || (allowed && !allowed.has(key)))
+			throw new Error();
+		const descriptor = Object.getOwnPropertyDescriptor(value, key);
+		if (descriptor === undefined || !("value" in descriptor)) throw new Error();
+		descriptors.set(key, descriptor as DataDescriptor);
+	}
+	return descriptors;
+}
+
+function snapshotStringMap(value: unknown): Environment {
+	const snapshot = Object.create(null) as Environment;
+	for (const [key, descriptor] of captureOwnDataDescriptors(value, undefined)) {
+		if (descriptor.value !== undefined && typeof descriptor.value !== "string")
+			throw new Error();
+		Object.defineProperty(snapshot, key, {
+			configurable: true,
+			enumerable: true,
+			value: descriptor.value,
+			writable: true,
+		});
+	}
+	return snapshot;
+}
+
+const CONTEXT_CONFIG_KEYS = new Set(["cwd", "env", "cli"]);
+const CLI_CONFIG_KEYS = new Set(["queue", "boardId", "statusMap"]);
+
+function snapshotCliConfig(value: unknown): SnapshotRecord {
+	const snapshot = Object.create(null) as SnapshotRecord;
+	const descriptors = captureOwnDataDescriptors(value, CLI_CONFIG_KEYS);
+	for (const [key, descriptor] of descriptors) snapshot[key] = descriptor.value;
+	if (snapshot.queue !== undefined && typeof snapshot.queue !== "string")
+		throw new Error();
+	if (
+		snapshot.boardId !== undefined &&
+		typeof snapshot.boardId !== "string" &&
+		typeof snapshot.boardId !== "number"
+	)
+		throw new Error();
+	if (snapshot.statusMap !== undefined) {
+		if (typeof snapshot.statusMap === "string") {
+			// Preserve the JSON string for resolveTrackerConfig to parse.
+		} else {
+			snapshot.statusMap = snapshotStringMap(snapshot.statusMap);
+		}
+	}
+	return snapshot;
+}
+
+function snapshotContextConfig(value: unknown): CommandContext["config"] {
+	if (value === undefined || value === null) return undefined;
+	const descriptors = captureOwnDataDescriptors(value, CONTEXT_CONFIG_KEYS);
+	const snapshot = Object.create(null) as SnapshotRecord;
+	for (const [key, descriptor] of descriptors) snapshot[key] = descriptor.value;
+	if (snapshot.cwd !== undefined && typeof snapshot.cwd !== "string")
+		throw new Error();
+	if (snapshot.env !== undefined)
+		snapshot.env = snapshotStringMap(snapshot.env);
+	if (snapshot.cli !== undefined)
+		snapshot.cli = snapshotCliConfig(snapshot.cli);
+	return snapshot as CommandContext["config"];
+}
+
+function findContextConfig(context: object): unknown {
+	let holder: object | null = context;
+	const seen = new WeakSet<object>();
+	while (holder !== null && holder !== Object.prototype) {
+		if (seen.has(holder)) throw new Error();
+		seen.add(holder);
+		const descriptor = Object.getOwnPropertyDescriptor(holder, "config");
+		if (descriptor !== undefined) {
+			if (!("value" in descriptor)) throw new Error();
+			return descriptor.value;
+		}
+		holder = Object.getPrototypeOf(holder);
+	}
+	return undefined;
+}
+
 function snapshotCommandContext(context: CommandContext): CommandContext {
 	try {
+		if (context === null || typeof context !== "object") throw new Error();
 		const stdout = Object.getOwnPropertyDescriptor(context, "stdout");
 		const stderr = Object.getOwnPropertyDescriptor(context, "stderr");
 		if (
@@ -576,11 +669,8 @@ function snapshotCommandContext(context: CommandContext): CommandContext {
 			stdout: stdout.value,
 			stderr: stderr.value,
 		};
-		const config = Object.getOwnPropertyDescriptor(context, "config");
-		if (config !== undefined) {
-			if (!("value" in config)) throw new Error();
-			result.config = config.value;
-		}
+		const config = snapshotContextConfig(findContextConfig(context));
+		if (config !== undefined) result.config = config;
 		return result;
 	} catch {
 		throw new CliError(
@@ -598,6 +688,7 @@ export async function runCli(
 		stderr: process.stderr,
 	},
 ): Promise<void> {
+	const errorContext = snapshotCommandContext(context);
 	try {
 		validateOutputOptions(args);
 		if (!isHelpOrVersion(args)) {
@@ -605,9 +696,8 @@ export async function runCli(
 			validateChecklistCliArgs(args);
 			validateSprintsCliArgs(args);
 		}
-		const safeContext = snapshotCommandContext(context);
-		const output = resolveOutputPreferences(args, safeContext);
-		const resolvedContext: CommandContext = { ...safeContext, output };
+		const output = resolveOutputPreferences(args, errorContext);
+		const resolvedContext: CommandContext = { ...errorContext, output };
 		if (
 			isJsonMode(args) &&
 			!isHelpOrVersion(args) &&
@@ -630,7 +720,7 @@ export async function runCli(
 		}
 
 		if (isJsonMode(args)) {
-			writeCliJsonError(context, error);
+			writeCliJsonError(errorContext, error);
 		}
 
 		throw error;

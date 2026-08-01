@@ -87,6 +87,66 @@ describe("runCli", () => {
 		}
 	});
 
+	test("snapshots proxy credentials before success and 422 error output", async () => {
+		const target: Record<string, string | undefined> = {
+			YANDEX_TRACKER_BOARD_ID: "1",
+			YANDEX_TRACKER_ORG_ID: "org-1",
+			YANDEX_TRACKER_TOKEN_TYPE: "oauth",
+		};
+		Object.defineProperty(target, "YANDEX_TRACKER_TOKEN", {
+			configurable: true,
+			enumerable: false,
+			value: "safe-token",
+			writable: true,
+		});
+		let reads = 0;
+		const environment = new Proxy(target, {
+			get() {
+				reads += 1;
+				return undefined;
+			},
+		});
+		const success = createOutput();
+		const original = globalThis.fetch;
+		try {
+			globalThis.fetch = (async () => {
+				target.YANDEX_TRACKER_TOKEN = "changed-token";
+				return Response.json([{ id: 1, name: "safe-token" }]);
+			}) as unknown as typeof fetch;
+			await runCli(["--json", "sprints", "list"], {
+				...success.context,
+				config: { env: environment },
+			});
+			expect(reads).toBe(0);
+			expect(JSON.parse(success.stdout()).data[0].name).toBe("[REDACTED]");
+
+			Object.defineProperty(target, "YANDEX_TRACKER_TOKEN", {
+				configurable: true,
+				enumerable: false,
+				value: "safe-token",
+				writable: true,
+			});
+			const failure = createOutput();
+			globalThis.fetch = (async () => {
+				target.YANDEX_TRACKER_TOKEN = "changed-again";
+				return new Response("safe-token", {
+					status: 422,
+					statusText: "safe-token",
+				});
+			}) as unknown as typeof fetch;
+			await expect(
+				runCli(["--json", "sprints", "list"], {
+					...failure.context,
+					config: { env: environment },
+				}),
+			).rejects.toThrow();
+			expect(reads).toBe(0);
+			expect(failure.stdout()).not.toContain("safe-token");
+		} finally {
+			globalThis.fetch = original;
+		}
+	});
+
 	test("maps invalid CLI config overrides to one JSON argument error", async () => {
 		for (const args of [
 			["--json", "config", "show", "--board-id", "nope"],

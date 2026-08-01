@@ -104,7 +104,10 @@ describe("central CLI output", () => {
 		const success = output(false);
 		let reads = 0;
 		const environment = new Proxy(
-			{ YANDEX_TRACKER_TOKEN: "safe-token" },
+			Object.defineProperty({}, "YANDEX_TRACKER_TOKEN", {
+				enumerable: false,
+				value: "safe-token",
+			}),
 			{
 				get() {
 					reads += 1;
