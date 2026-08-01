@@ -491,14 +491,7 @@ function assertSafeHeaders(value: unknown): void {
 		}
 		for (let index = 0; index < length; index += 1) {
 			const pair = Object.getOwnPropertyDescriptor(value, String(index))?.value;
-			if (
-				!Array.isArray(pair) ||
-				Object.getPrototypeOf(pair) !== Array.prototype ||
-				pair.length !== 2
-			)
-				throw invalidHeaders();
-			if (typeof pair[0] !== "string" || typeof pair[1] !== "string")
-				throw invalidHeaders();
+			if (!isDenseHeaderTuple(pair)) throw invalidHeaders();
 		}
 		if (!isValidTrackerHeaders(value)) throw invalidHeaders();
 		return;
@@ -521,6 +514,34 @@ function assertSafeHeaders(value: unknown): void {
 			throw invalidHeaders();
 	}
 	if (!isValidTrackerHeaders(value)) throw invalidHeaders();
+}
+
+function isDenseHeaderTuple(value: unknown): boolean {
+	if (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype)
+		return false;
+	const length = Object.getOwnPropertyDescriptor(value, "length");
+	if (
+		length === undefined ||
+		!Object.hasOwn(length, "value") ||
+		length.value !== 2
+	)
+		return false;
+	for (const key of Reflect.ownKeys(value)) {
+		if (key !== "length" && key !== "0" && key !== "1") return false;
+		const descriptor = Object.getOwnPropertyDescriptor(value, key);
+		if (descriptor === undefined || !Object.hasOwn(descriptor, "value"))
+			return false;
+	}
+	const first = Object.getOwnPropertyDescriptor(value, "0");
+	const second = Object.getOwnPropertyDescriptor(value, "1");
+	return (
+		first !== undefined &&
+		Object.hasOwn(first, "value") &&
+		typeof first.value === "string" &&
+		second !== undefined &&
+		Object.hasOwn(second, "value") &&
+		typeof second.value === "string"
+	);
 }
 
 function invalidHeaders(): CliError {

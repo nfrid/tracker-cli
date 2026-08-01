@@ -2,6 +2,7 @@ import { CliError } from "../errors.ts";
 import {
 	encodeOpaqueIdentifier,
 	normalizeOpaqueIdentifier,
+	TrackerIdentifierError,
 } from "../tracker/identifiers.ts";
 import { normalizeAttachmentFilename } from "./filenames.ts";
 import type {
@@ -20,7 +21,7 @@ export function buildListAttachmentsRequest(
 ): BuiltAttachmentRequest {
 	return {
 		method: "GET",
-		path: `/issues/${encodeOpaqueIdentifier(issue)}/attachments`,
+		path: `/issues/${encodeOpaqueIdentifier(normalizeAttachmentIdentifier(issue))}/attachments`,
 	};
 }
 
@@ -32,7 +33,7 @@ export function buildUploadAttachmentRequest(
 	const filename = readFilename(input);
 	return {
 		method: "POST",
-		path: `/issues/${encodeOpaqueIdentifier(issue)}/attachments/`,
+		path: `/issues/${encodeOpaqueIdentifier(normalizeAttachmentIdentifier(issue))}/attachments/`,
 		...(filename === undefined ? {} : { query: { filename } }),
 	};
 }
@@ -56,7 +57,7 @@ export function buildDownloadAttachmentRequest(
 ): BuiltAttachmentRequest {
 	return {
 		method: "GET",
-		path: `/issues/${encodeOpaqueIdentifier(issue)}/attachments/${encodeOpaqueIdentifier(fileId)}/${encodeOpaqueIdentifier(filename)}`,
+		path: `/issues/${encodeOpaqueIdentifier(normalizeAttachmentIdentifier(issue))}/attachments/${encodeOpaqueIdentifier(normalizeAttachmentIdentifier(fileId))}/${encodeOpaqueIdentifier(filename)}`,
 	};
 }
 
@@ -66,7 +67,7 @@ export function buildDeleteAttachmentRequest(
 ): BuiltAttachmentRequest {
 	return {
 		method: "DELETE",
-		path: `/issues/${encodeOpaqueIdentifier(issue)}/attachments/${encodeOpaqueIdentifier(fileId)}`,
+		path: `/issues/${encodeOpaqueIdentifier(normalizeAttachmentIdentifier(issue))}/attachments/${encodeOpaqueIdentifier(normalizeAttachmentIdentifier(fileId))}`,
 	};
 }
 
@@ -205,5 +206,11 @@ export function invalidArgument(message: string): CliError {
 
 // Keep the identifier import's validation visible to callers through builders.
 export function normalizeAttachmentIdentifier(value: unknown): string {
-	return normalizeOpaqueIdentifier(value);
+	try {
+		return normalizeOpaqueIdentifier(value);
+	} catch (error) {
+		if (error instanceof TrackerIdentifierError)
+			throw invalidArgument("Attachment identifier is invalid.");
+		throw error;
+	}
 }

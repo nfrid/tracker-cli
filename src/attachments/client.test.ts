@@ -269,6 +269,50 @@ describe("official attachment service", () => {
 		}
 	});
 
+	test("rejects tuple accessors before injected clients and preserves safe headers", async () => {
+		let calls = 0;
+		let getterCalls = 0;
+		const client = {
+			request: async () => {
+				calls += 1;
+				return [];
+			},
+		};
+		const pair = ["x-test", "yes"] as string[];
+		Object.defineProperty(pair, "0", {
+			configurable: true,
+			get: () => {
+				getterCalls += 1;
+				return "x-test";
+			},
+		});
+		await expect(
+			listAttachments("I", {
+				client: client as never,
+				headers: [pair] as never,
+			}),
+		).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+		expect(getterCalls).toBe(0);
+		expect(calls).toBe(0);
+
+		const nullHeaders = Object.assign(Object.create(null), {
+			"x-null": "ok",
+		});
+		await expect(
+			listAttachments("I", {
+				client: client as never,
+				headers: [["x-pair", "yes"]],
+			}),
+		).resolves.toEqual([]);
+		await expect(
+			listAttachments("I", {
+				client: client as never,
+				headers: nullHeaders,
+			}),
+		).resolves.toEqual([]);
+		expect(calls).toBe(2);
+	});
+
 	test("rejects unknown options before resolving configuration", async () => {
 		await expect(listAttachments("I", { nope: true } as never)).rejects.toThrow(
 			"Unknown List attachments options key",

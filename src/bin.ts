@@ -23,6 +23,7 @@ import {
 	parseCommentsListArgs,
 } from "./commands/comments.ts";
 import { parseCreateArgs } from "./commands/create.ts";
+import { parseIssueArgs } from "./commands/issue.ts";
 import { validateLinksCliArgs } from "./commands/links.ts";
 import { parseSearchArgs } from "./commands/search.ts";
 import { validateSprintsCliArgs } from "./commands/sprints.ts";
@@ -30,12 +31,36 @@ import { parseStatusArgs } from "./commands/status.ts";
 import { parseTransitionsArgs } from "./commands/transitions.ts";
 import type { CommandContext } from "./commands/types.ts";
 import { parseUpdateArgs } from "./commands/update.ts";
+import {
+	parseWorklogsListArgs,
+	parseWorklogsSearchArgs,
+} from "./commands/worklogs.ts";
+import {
+	buildAddCommentRequest,
+	buildDeleteCommentRequest,
+	buildEditCommentRequest,
+	buildListCommentsRequest,
+} from "./comments/requests.ts";
+import { parseStatusMapArgument } from "./config.ts";
 import { loadTrackerEnv } from "./env.ts";
 import { CliError } from "./errors.ts";
+import { buildCreateRequest } from "./issues/create.ts";
+import { buildSearchRequest } from "./issues/search.ts";
+import {
+	normalizeWorkflowIssueKey,
+	normalizeWorkflowString,
+} from "./issues/transitions.ts";
+import { buildUpdateRequest } from "./issues/update.ts";
+import {
+	normalizeOpaqueIdentifier,
+	TrackerIdentifierError,
+} from "./tracker/identifiers.ts";
 import {
 	buildAddWorklogRequest,
 	buildDeleteWorklogRequest,
 	buildEditWorklogRequest,
+	buildListWorklogsRequest,
+	buildSearchWorklogsRequest,
 	readWorklogCommentFile,
 } from "./worklogs/index.ts";
 
@@ -147,23 +172,130 @@ function validateCommandArguments(args: string[]): void {
 	if (command === undefined) return;
 	const index = findCommandIndex(args, command);
 	if (index === undefined) return;
-	const tail = args.slice(index + 1);
-	if (command === "create") parseCreateArgs(tail);
-	else if (command === "update") parseUpdateArgs(tail);
-	else if (command === "search") parseSearchArgs(tail);
-	else if (command === "status") parseStatusArgs(tail);
-	else if (command === "transitions") parseTransitionsArgs(tail);
-	else if (command === "comments") validateCommentsArgs(tail);
+	const tail = stripCommandOutputOptions(args.slice(index + 1));
+	if (command === "issue") {
+		const parsed = parseIssueArgs(tail);
+		validateOpaqueCliIdentifier(parsed.issueKey, "Issue key");
+	} else if (command === "create") {
+		const parsed = parseCreateArgs(tail);
+		const input = {
+			...parsed.input,
+			...(parsed.queue === undefined ? {} : { queue: parsed.queue }),
+		};
+		// Preserve the established empty-command error routing; once a create
+		// field is supplied, validate its semantic request before env loading.
+		if (Object.keys(input).length === 0) return;
+		try {
+			buildCreateRequest(input);
+		} catch (error) {
+			if (!(error instanceof CliError) || error.code !== "CONFIG_ERROR")
+				throw error;
+			// A missing queue is the only configuration-dependent create rule.
+			// A safe placeholder keeps all other request validation pre-config.
+			buildCreateRequest(input, { defaultQueue: "__preflight_queue__" });
+		}
+	} else if (command === "update") {
+		const parsed = parseUpdateArgs(tail);
+		buildUpdateRequest(parsed.issueKey, {
+			...parsed.input,
+			...(parsed.queue === undefined ? {} : { queue: parsed.queue }),
+		});
+	} else if (command === "search") {
+		const parsed = parseSearchArgs(tail);
+		try {
+			buildSearchRequest({
+				...parsed.input,
+				...(parsed.queue === undefined ? {} : { queue: parsed.queue }),
+			});
+		} catch (error) {
+			if (!(error instanceof CliError) || error.code !== "CONFIG_ERROR")
+				throw error;
+			// Structured search requires a queue; validate the remaining syntax
+			// without consulting environment or project configuration.
+			buildSearchRequest({
+				...parsed.input,
+				queue: "__preflight_queue__",
+			});
+		}
+	} else if (command === "status") {
+		const parsed = parseStatusArgs(tail);
+		const statusMap = readOptionValue(args, "--status-map");
+		if (statusMap !== undefined) parseStatusMapArgument(statusMap);
+		validateOpaqueCliIdentifier(parsed.issueKey, "Issue key");
+		normalizeWorkflowString(parsed.target, "Status target");
+		if (parsed.resolution !== undefined)
+			normalizeWorkflowString(parsed.resolution, "Resolution key");
+	} else if (command === "transitions") {
+		const parsed = parseTransitionsArgs(tail);
+		validateOpaqueCliIdentifier(parsed.issueKey, "Issue key");
+		normalizeWorkflowIssueKey(parsed.issueKey);
+	} else if (command === "comments") validateCommentsArgs(tail);
+	else if (command === "worklogs") validateWorklogsArgs(tail);
 }
 
 function validateCommentsArgs(args: string[]): void {
 	const operation = args[0];
 	if (operation === undefined) return;
 	const tail = args.slice(1);
-	if (operation === "list") parseCommentsListArgs(tail);
-	else if (operation === "add") parseCommentsAddArgs(tail);
-	else if (operation === "edit") parseCommentsEditArgs(tail);
-	else if (operation === "delete") parseCommentsDeleteArgs(tail);
+	if (operation === "list") {
+		const parsed = parseCommentsListArgs(tail);
+		// The parser validates option semantics; the builder validates the
+		// opaque issue identifier without resolving configuration.
+		buildListCommentsRequest(parsed.issue, {
+			expand: parsed.expand,
+			id: parsed.id,
+			perPage: 50,
+		});
+	} else if (operation === "add") {
+		const parsed = parseCommentsAddArgs(tail);
+		buildAddCommentRequest(parsed.issue, parsed.input);
+	} else if (operation === "edit") {
+		const parsed = parseCommentsEditArgs(tail);
+		buildEditCommentRequest(parsed.issue, parsed.commentId, parsed.input);
+	} else if (operation === "delete") {
+		const parsed = parseCommentsDeleteArgs(tail);
+		buildDeleteCommentRequest(parsed.issue, parsed.commentId);
+	}
+}
+
+function validateWorklogsArgs(args: string[]): void {
+	const operation = args[0];
+	if (operation === "list") {
+		const parsed = parseWorklogsListArgs(args.slice(1));
+		buildListWorklogsRequest(parsed.issue);
+	} else if (operation === "search") {
+		const parsed = parseWorklogsSearchArgs(args.slice(1));
+		buildSearchWorklogsRequest(parsed.input);
+	}
+}
+
+function stripCommandOutputOptions(args: string[]): string[] {
+	const result: string[] = [];
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === "--format") {
+			index += 1;
+			continue;
+		}
+		if (
+			arg?.startsWith("--format=") ||
+			arg === "--color" ||
+			arg === "--no-color"
+		)
+			continue;
+		if (arg !== undefined) result.push(arg);
+	}
+	return result;
+}
+
+function validateOpaqueCliIdentifier(value: string, label: string): void {
+	try {
+		normalizeOpaqueIdentifier(value);
+	} catch (error) {
+		if (error instanceof TrackerIdentifierError)
+			throw new CliError(`${label} is invalid.`, 1, "INVALID_ARGUMENT");
+		throw error;
+	}
 }
 
 function findCommandIndex(args: string[], command: string): number | undefined {
