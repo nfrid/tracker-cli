@@ -20,21 +20,26 @@ export const createCommand: Command = {
 			...parsed.input,
 			...(parsed.queue === undefined ? {} : { queue: parsed.queue }),
 		};
-		// A complete CLI request must not depend on project configuration. Keep
-		// project fallback for the established queue-only dry-run behavior.
-		const resolved =
-			parsed.dryRun && parsed.queue !== undefined
-				? undefined
-				: resolveTrackerConfig({
-						...context.config,
-						cli: {
-							...context.config?.cli,
-							...(parsed.queue === undefined ? {} : { queue: parsed.queue }),
-						},
-					});
-		const built = buildCreateRequest(input, {
-			defaultQueue: resolved?.config.queue,
-		});
+		let resolved: ReturnType<typeof resolveTrackerConfig> | undefined;
+		let built: ReturnType<typeof buildCreateRequest>;
+		try {
+			// Building without a fallback is the canonical completeness test: it
+			// also understands generic queue fields and their collisions.
+			built = buildCreateRequest(input);
+		} catch (error) {
+			if (!(error instanceof CliError) || error.code !== "CONFIG_ERROR")
+				throw error;
+			resolved = resolveTrackerConfig({
+				...context.config,
+				cli: {
+					...context.config?.cli,
+					...(parsed.queue === undefined ? {} : { queue: parsed.queue }),
+				},
+			});
+			built = buildCreateRequest(input, {
+				defaultQueue: resolved.config.queue,
+			});
+		}
 
 		if (parsed.dryRun) {
 			writeCommandOutput(context, built, parsed.json);

@@ -30,7 +30,7 @@ export const issueCommand: Command = {
 	},
 };
 
-function parseIssueArgs(args: string[]): {
+export function parseIssueArgs(args: string[]): {
 	issueKey: string;
 	fields: IssueFields;
 	raw: boolean;

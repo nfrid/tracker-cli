@@ -365,6 +365,15 @@ function resolveStatusMap(
 	return { value: {}, source: "default" };
 }
 
+/** Parse a CLI status-map value without reading environment or project files. */
+export function parseStatusMapArgument(value: string): Record<string, string> {
+	try {
+		return parseStatusMap(JSON.parse(value));
+	} catch {
+		throw invalidCli("statusMap");
+	}
+}
+
 function parseStatusMap(value: unknown): Record<string, string> {
 	if (!isPlainObject(value)) throw new Error("invalid status map");
 	const result: Record<string, string> = {};

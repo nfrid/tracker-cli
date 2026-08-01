@@ -2,6 +2,7 @@ import { CliError } from "../errors.ts";
 import {
 	encodeOpaqueIdentifier,
 	normalizeOpaqueIdentifier,
+	TrackerIdentifierError,
 } from "../tracker/identifiers.ts";
 import type { JsonObject } from "../tracker/schemas.ts";
 import type {
@@ -47,7 +48,7 @@ export function buildListCommentsRequest(
 		query.expand = normalizeExpand(expand.value);
 	}
 	if (id.present && id.value !== undefined) {
-		query.id = normalizeOpaqueIdentifier(id.value);
+		query.id = normalizeCommentIdentifier(id.value);
 	}
 	return {
 		method: "GET",
@@ -213,11 +214,23 @@ function normalizeCommentInput(
 }
 
 function normalizeIssueIdentifier(value: unknown): string {
-	return normalizeOpaqueIdentifier(value);
+	try {
+		return normalizeOpaqueIdentifier(value);
+	} catch (error) {
+		if (error instanceof TrackerIdentifierError)
+			throw invalidArgument("Comment issue identifier is invalid.");
+		throw error;
+	}
 }
 
 function normalizeCommentIdentifier(value: unknown): string {
-	return normalizeOpaqueIdentifier(value);
+	try {
+		return normalizeOpaqueIdentifier(value);
+	} catch (error) {
+		if (error instanceof TrackerIdentifierError)
+			throw invalidArgument("Comment identifier is invalid.");
+		throw error;
+	}
 }
 
 function normalizeAttachmentIdentifier(value: unknown): string {

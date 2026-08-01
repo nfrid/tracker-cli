@@ -5,11 +5,15 @@ import { downloadIssueAttachments } from "../attachments/download.ts";
 import { normalizeAttachmentFilename } from "../attachments/filenames.ts";
 import {
 	buildDeleteAttachmentRequest,
+	buildListAttachmentsRequest,
 	buildUploadAttachmentPlan,
+	buildUploadAttachmentRequest,
 	buildUploadTemporaryAttachmentPlan,
+	buildUploadTemporaryAttachmentRequest,
 	deleteAttachment,
 	downloadAttachment,
 	listAttachments,
+	normalizeAttachmentIdentifier,
 	uploadAttachment,
 	uploadTemporaryAttachment,
 } from "../attachments/index.ts";
@@ -36,7 +40,7 @@ const ATTACHMENT_VALUE_OPTIONS = new Set([
 	"--filename",
 ]);
 
-/** Validate attachment option cardinality before env loading or filesystem work. */
+/** Validate attachment options and request identifiers before env loading. */
 export function validateAttachmentCliArgs(args: string[]): void {
 	const commandIndex = args.indexOf("attachments");
 	if (commandIndex < 0) return;
@@ -107,6 +111,68 @@ export function validateAttachmentCliArgs(args: string[]): void {
 			);
 		normalizeAttachmentFilename(value);
 	}
+
+	if (!operation) return;
+	if (!OPERATIONS.has(operation)) {
+		// The one-positional legacy form downloads all attachments for an issue.
+		// Keep bare `attachments` as help, but validate its issue before config.
+		normalizeAttachmentIdentifier(operation);
+		return;
+	}
+	const operationIndex = args.findIndex(
+		(arg, index) => index > commandIndex && arg === operation,
+	);
+	if (operationIndex < 0) return;
+	const parsed = parseOperation(
+		stripAttachmentOutputOptions(args.slice(operationIndex)),
+		operation,
+	);
+	try {
+		if (parsed.kind === "list") {
+			buildListAttachmentsRequest(parsed.issue);
+		} else if (parsed.kind === "upload") {
+			buildUploadAttachmentRequest(parsed.issue, {
+				...(parsed.filename === undefined ? {} : { filename: parsed.filename }),
+			});
+		} else if (parsed.kind === "upload-temp") {
+			buildUploadTemporaryAttachmentRequest({
+				...(parsed.filename === undefined ? {} : { filename: parsed.filename }),
+			});
+		} else if (parsed.kind === "download") {
+			// A download may resolve its filename from metadata, but both IDs
+			// are always validated before environment loading.
+			buildListAttachmentsRequest(parsed.issue);
+			buildDeleteAttachmentRequest(parsed.issue, parsed.fileId);
+		} else {
+			buildDeleteAttachmentRequest(parsed.issue, parsed.fileId);
+		}
+	} catch (error) {
+		if (error instanceof CliError) throw error;
+		throw new CliError(
+			"Attachment identifier is invalid.",
+			1,
+			"INVALID_ARGUMENT",
+		);
+	}
+}
+
+function stripAttachmentOutputOptions(args: string[]): string[] {
+	const result: string[] = [];
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === "--format") {
+			index += 1;
+			continue;
+		}
+		if (
+			arg?.startsWith("--format=") ||
+			arg === "--color" ||
+			arg === "--no-color"
+		)
+			continue;
+		if (arg !== undefined) result.push(arg);
+	}
+	return result;
 }
 
 export function registerAttachmentsCommands(

@@ -63,6 +63,46 @@ describe("bin JSON and human error routing", () => {
 		});
 	});
 
+	test("rejects semantic argument errors before the environment loader", async () => {
+		for (const args of [
+			["--json", "issue", "."],
+			["--json", "create"],
+			["--json", "comments", "list", "."],
+			["--json", "status", ".", "open"],
+			["--json", "transitions", "."],
+			["--json", "create", "--summary", "", "--queue", "Q"],
+			["--json", "search", "--query", ""],
+			["--json", "attachments", "."],
+			["--json", "attachments", "list", "I", "--limit=bad"],
+			["--json", "attachments", "download", ".", "7"],
+			["--json", "worklogs", "list", "."],
+			["--json", "links", "list", "."],
+			["--json", "checklist", "list", "."],
+			["--json", "sprints", "get", "."],
+		]) {
+			let loads = 0;
+			let runs = 0;
+			const result = await runMain(
+				args,
+				async () => {
+					loads += 1;
+				},
+				async () => {
+					runs += 1;
+				},
+			);
+			expect(result.exitCode).toBe(1);
+			expect(loads).toBe(0);
+			expect(runs).toBe(0);
+			expect(parseJsonDocument(result.stdout)).toMatchObject({
+				schemaVersion: 1,
+				ok: false,
+				error: { code: "INVALID_ARGUMENT" },
+			});
+			expect(result.stdout.match(/"schemaVersion"/g)).toHaveLength(1);
+		}
+	});
+
 	test("recognizes worklog group help and preflights required mutation values", async () => {
 		expect(isWorklogsGroupInvocation(["worklogs"])).toBe(true);
 		expect(isWorklogsGroupInvocation(["worklogs", "--json"])).toBe(true);
@@ -298,6 +338,47 @@ describe("bin JSON and human error routing", () => {
 				body: { summary: "S", queue: "Q" },
 			});
 			expect(stderr).toBe("");
+		} finally {
+			await rm(directory, { recursive: true, force: true });
+		}
+	});
+
+	test("generic queue makes a complete create dry-run config-independent", async () => {
+		const directory = await mkdtemp("/tmp/tracker-bin-create-generic-");
+		try {
+			await writeFile(join(directory, ".tracker.json"), "{malformed", "utf8");
+			let loads = 0;
+			let stdout = "";
+			const result = await main(
+				[
+					"--json",
+					"create",
+					"--summary",
+					"S",
+					"--field",
+					"queue=GEN",
+					"--dry-run",
+				],
+				async () => {
+					loads += 1;
+				},
+				{
+					stdout: {
+						write: (value) => {
+							stdout += String(value);
+							return true;
+						},
+					},
+					stderr: { write: () => true },
+					config: { cwd: directory, env: {} },
+				},
+				async (args, context) => runCli(args, context),
+			);
+			expect(result).toBe(0);
+			expect(loads).toBe(0);
+			expect(JSON.parse(stdout)).toMatchObject({
+				data: { body: { summary: "S", queue: "GEN" } },
+			});
 		} finally {
 			await rm(directory, { recursive: true, force: true });
 		}
@@ -681,28 +762,29 @@ describe("bin JSON and human error routing", () => {
 		const errorRunner: CliRunner = async () => {
 			throw new Error("failure\u001b\u007f\u0080\r\n");
 		};
-		const auto = await runMainWithTTY(["create"], errorRunner, true);
+		const validCreate = ["create", "--summary", "S", "--queue", "Q"];
+		const auto = await runMainWithTTY(validCreate, errorRunner, true);
 		expect(auto.stderr).toContain("\u001b[");
 		expect(auto.stderr).toContain("\\u001b");
 		expect(auto.stderr).not.toContain("\u0080");
 		expect(auto.stderr).not.toContain("\r");
 
 		const forced = await runMainWithTTY(
-			["--color", "--format", "pretty", "create"],
+			["--color", "--format", "pretty", ...validCreate],
 			errorRunner,
 			false,
 		);
 		expect(forced.stderr).toContain("\u001b[");
 
 		const never = await runMainWithTTY(
-			["--no-color", "create"],
+			["--no-color", ...validCreate],
 			errorRunner,
 			true,
 		);
 		expect(never.stderr).not.toContain("\u001b[");
 
 		const jsonFormat = await runMainWithTTY(
-			["--color", "--format", "json", "create"],
+			["--color", "--format", "json", ...validCreate],
 			errorRunner,
 			true,
 		);

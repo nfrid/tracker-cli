@@ -37,38 +37,91 @@ export type TrackerQuery =
 export function isValidTrackerHeaders(value: unknown): value is TrackerHeaders {
 	try {
 		if (value instanceof Headers) return true;
+		const entries: Array<[string, string]> = [];
 		if (Array.isArray(value)) {
-			for (const [index, pair] of value.entries()) {
-				if (
-					!Object.hasOwn(value, index) ||
-					!Array.isArray(pair) ||
-					pair.length !== 2 ||
-					typeof pair[0] !== "string" ||
-					typeof pair[1] !== "string" ||
-					hasHeaderLineBreak(pair[0]) ||
-					hasHeaderLineBreak(pair[1])
-				) {
+			if (Object.getPrototypeOf(value) !== Array.prototype) return false;
+			const length = dataProperty(value, "length");
+			if (
+				typeof length !== "number" ||
+				!Number.isSafeInteger(length) ||
+				length < 0
+			)
+				return false;
+			for (const key of Reflect.ownKeys(value)) {
+				if (!isDenseIndexKey(key, length)) return false;
+				const descriptor = Object.getOwnPropertyDescriptor(value, key);
+				if (descriptor === undefined || !Object.hasOwn(descriptor, "value"))
 					return false;
-				}
+			}
+			for (let index = 0; index < length; index += 1) {
+				const pair = dataProperty(value, String(index));
+				if (!isHeaderTuple(pair)) return false;
+				const name = dataProperty(pair, "0");
+				const item = dataProperty(pair, "1");
+				if (
+					typeof name !== "string" ||
+					typeof item !== "string" ||
+					hasHeaderLineBreak(name) ||
+					hasHeaderLineBreak(item)
+				)
+					return false;
+				entries.push([name, item]);
 			}
 		} else {
 			if (!isPlainHeadersRecord(value)) return false;
-			if (
-				!Object.entries(value).every(
-					([name, item]) =>
-						typeof item === "string" &&
-						!hasHeaderLineBreak(name) &&
-						!hasHeaderLineBreak(item),
+			for (const key of Reflect.ownKeys(value)) {
+				if (typeof key !== "string") return false;
+				const item = dataProperty(value, key);
+				if (
+					typeof item !== "string" ||
+					hasHeaderLineBreak(key) ||
+					hasHeaderLineBreak(item)
 				)
-			) {
-				return false;
+					return false;
+				entries.push([key, item]);
 			}
 		}
-		new Headers(value as never);
+		// Validate names and values through the native Headers implementation,
+		// but only after copying descriptor values from the caller's container.
+		const headers = new Headers();
+		for (const [name, item] of entries) headers.append(name, item);
 		return true;
 	} catch {
 		return false;
 	}
+}
+
+function dataProperty(value: object, key: PropertyKey): unknown {
+	const descriptor = Object.getOwnPropertyDescriptor(value, key);
+	return descriptor !== undefined && Object.hasOwn(descriptor, "value")
+		? descriptor.value
+		: undefined;
+}
+
+function isHeaderTuple(value: unknown): value is [unknown, unknown] {
+	if (value === null || typeof value !== "object") return false;
+	if (Array.isArray(value) && Object.getPrototypeOf(value) !== Array.prototype)
+		return false;
+	if (!Array.isArray(value)) return false;
+	const length = dataProperty(value, "length");
+	if (length !== 2) return false;
+	for (const key of Reflect.ownKeys(value)) {
+		if (key !== "length" && key !== "0" && key !== "1") return false;
+		const descriptor = Object.getOwnPropertyDescriptor(value, key);
+		if (descriptor === undefined || !Object.hasOwn(descriptor, "value"))
+			return false;
+	}
+	return true;
+}
+
+function isDenseIndexKey(key: PropertyKey, length: number): boolean {
+	if (key === "length") return true;
+	return (
+		typeof key === "string" &&
+		/^\d+$/.test(key) &&
+		String(Number(key)) === key &&
+		Number(key) < length
+	);
 }
 
 export type TrackerApiVersion = "v2" | "v3";
