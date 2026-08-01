@@ -209,20 +209,62 @@ export function writeCommandOutput(
 				: formatTable(safeData, { color });
 	context.stdout.write(document);
 }
+function invalidOutputContext(): CliError {
+	return new CliError("CLI output cannot be serialized", 1, "INVALID_ARGUMENT");
+}
+
 function contextEnvironment(context: CommandContext): Environment | undefined {
 	try {
-		const configDescriptor = Object.getOwnPropertyDescriptor(context, "config");
-		if (configDescriptor === undefined || !("value" in configDescriptor))
-			return undefined;
-		const config = configDescriptor.value;
-		if (config === null || typeof config !== "object") return undefined;
+		if (context === null || typeof context !== "object")
+			throw invalidOutputContext();
+		let holder: object | null = context;
+		let config: unknown;
+		const seen = new WeakSet<object>();
+		while (holder !== null && holder !== Object.prototype) {
+			if (seen.has(holder)) throw invalidOutputContext();
+			seen.add(holder);
+			const descriptor = Object.getOwnPropertyDescriptor(holder, "config");
+			if (descriptor !== undefined) {
+				if (!("value" in descriptor)) throw invalidOutputContext();
+				config = descriptor.value;
+				break;
+			}
+			holder = Object.getPrototypeOf(holder);
+		}
+		if (config === undefined || config === null) return undefined;
+		if (typeof config !== "object") throw invalidOutputContext();
 		const envDescriptor = Object.getOwnPropertyDescriptor(config, "env");
-		if (envDescriptor === undefined || !("value" in envDescriptor))
-			return undefined;
-		return envDescriptor.value as Environment | undefined;
-	} catch {
-		return undefined;
+		if (envDescriptor === undefined) return undefined;
+		if (!("value" in envDescriptor)) throw invalidOutputContext();
+		if (envDescriptor.value === undefined) return undefined;
+		if (envDescriptor.value === null || typeof envDescriptor.value !== "object")
+			throw invalidOutputContext();
+		return snapshotEnvironment(envDescriptor.value);
+	} catch (error) {
+		if (error instanceof CliError) throw error;
+		throw invalidOutputContext();
 	}
+}
+
+function snapshotEnvironment(value: object): Environment {
+	const snapshot = Object.create(null) as Environment;
+	for (const key of Reflect.ownKeys(value)) {
+		if (typeof key !== "string") continue;
+		const descriptor = Object.getOwnPropertyDescriptor(value, key);
+		if (descriptor === undefined || !("value" in descriptor))
+			throw invalidOutputContext();
+		const item = descriptor.value;
+		if (item !== undefined && typeof item !== "string")
+			throw invalidOutputContext();
+		if (!descriptor.enumerable) continue;
+		Object.defineProperty(snapshot, key, {
+			configurable: true,
+			enumerable: true,
+			value: item,
+			writable: true,
+		});
+	}
+	return snapshot;
 }
 
 export function writeJsonError(
