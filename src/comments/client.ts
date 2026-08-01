@@ -44,6 +44,7 @@ import {
 } from "./types.ts";
 
 const DEFAULT_COMMENTS_BASE_URL = "https://api.tracker.yandex.net/v3";
+const DEFAULT_MAX_READ_RETRIES = 2;
 
 /** Adapter that keeps comments out of the legacy TrackerClient surface. */
 export class TrackerCommentsClient implements CommentsRequestClient {
@@ -214,6 +215,7 @@ async function loadCommentPage(
 		method: "GET",
 		version: "v3",
 		query,
+		maxRetries: readRetryCount(controls),
 		schema: commentsResponseSchema,
 		onResponse: (response) => {
 			responseUrl = response.url || undefined;
@@ -339,6 +341,19 @@ function requestControls(
 				}
 			: {}),
 	};
+}
+
+function readRetryCount(controls: CommentRequestControls): number {
+	const retries = controls.maxRetries;
+	if (retries === undefined) return DEFAULT_MAX_READ_RETRIES;
+	if (!Number.isSafeInteger(retries) || retries < 0) {
+		throw new CliError(
+			"maxRetries must be a non-negative integer.",
+			1,
+			"INVALID_ARGUMENT",
+		);
+	}
+	return Math.min(retries, DEFAULT_MAX_READ_RETRIES);
 }
 
 function resolvePageSize(options: ListCommentsOptions): number {

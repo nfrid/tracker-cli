@@ -284,7 +284,7 @@ IDs, and preserve the existing `update --sprint` behavior.
 
 ### Phase 16: Cross-resource hardening
 
-Status: planned.
+Status: complete.
 
 Audit command discovery, global preflight, output formats, stable errors,
 redaction, public exports, documentation, and `mg` compatibility. Credential-

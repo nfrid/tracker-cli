@@ -16,19 +16,24 @@ export const createCommand: Command = {
 		"tracker-cli create [--summary <text>] [--description <text> | --description-file <path>] [--queue <key>] [--type <key>] [--priority <key>] [--assignee <login>] [--parent <issue-key>] [--sprint <key>] [--tag <tag>]... [--field <key=value|key:=json>]... [--dry-run] [--json]",
 	async run(args, context) {
 		const parsed = parseCreateArgs(args);
-		const resolved = resolveTrackerConfig({
-			...context.config,
-			cli: {
-				...context.config?.cli,
-				...(parsed.queue === undefined ? {} : { queue: parsed.queue }),
-			},
-		});
 		const input: CreateInput = {
 			...parsed.input,
 			...(parsed.queue === undefined ? {} : { queue: parsed.queue }),
 		};
+		// A complete CLI request must not depend on project configuration. Keep
+		// project fallback for the established queue-only dry-run behavior.
+		const resolved =
+			parsed.dryRun && parsed.queue !== undefined
+				? undefined
+				: resolveTrackerConfig({
+						...context.config,
+						cli: {
+							...context.config?.cli,
+							...(parsed.queue === undefined ? {} : { queue: parsed.queue }),
+						},
+					});
 		const built = buildCreateRequest(input, {
-			defaultQueue: resolved.config.queue,
+			defaultQueue: resolved?.config.queue,
 		});
 
 		if (parsed.dryRun) {
@@ -36,7 +41,9 @@ export const createCommand: Command = {
 			return;
 		}
 
-		const config = validateTrackerConfig(resolved.config);
+		const config = validateTrackerConfig(
+			resolved?.config ?? resolveTrackerConfig(context.config).config,
+		);
 		// Use the already-built body so live execution and dry-run share the exact
 		// request shape. TrackerClient.createIssue deliberately does not retry.
 		const response = await new TrackerClient(config).createIssue(built.body);

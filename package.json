@@ -20,6 +20,7 @@
 		"format": "biome format .",
 		"format:fix": "biome format --write .",
 		"test": "bun test",
+		"integration": "bun run src/integration/run.ts",
 		"check": "bun run typecheck && biome check . && bun test",
 		"check:fix": "biome check --write ."
 	},

@@ -40,6 +40,7 @@ import type {
 } from "./types.ts";
 
 const DEFAULT_ATTACHMENT_LIMIT = 1_000;
+const DEFAULT_MAX_READ_RETRIES = 2;
 const SHARED_KEYS = [
 	"headers",
 	"timeoutMs",
@@ -111,6 +112,7 @@ export async function listAttachments(
 		...requestControls(options),
 		method: "GET",
 		version: "v3",
+		maxRetries: readRetryCount(options),
 		schema: attachmentsResponseSchema,
 	});
 	if (!Array.isArray(result)) throw invalidResponse();
@@ -217,6 +219,7 @@ export async function downloadAttachment(
 		method: "GET",
 		version: "v3",
 		headers,
+		maxRetries: readRetryCount(options),
 	});
 	if (!(response instanceof Response)) throw invalidResponse();
 	const directory = await makeAttachmentDirectory(options.dir);
@@ -421,6 +424,19 @@ function requestControls(
 				}
 			: {}),
 	};
+}
+
+function readRetryCount(options: AttachmentsServiceOptions): number {
+	const retries = requestControls(options).maxRetries;
+	if (retries === undefined) return DEFAULT_MAX_READ_RETRIES;
+	if (!Number.isSafeInteger(retries) || retries < 0) {
+		throw new CliError(
+			"maxRetries must be a non-negative integer.",
+			1,
+			"INVALID_ARGUMENT",
+		);
+	}
+	return Math.min(retries, DEFAULT_MAX_READ_RETRIES);
 }
 
 function copySharedOptions(

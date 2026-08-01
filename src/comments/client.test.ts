@@ -101,6 +101,23 @@ describe("comments service", () => {
 		]);
 	});
 
+	test("bounds explicit list retries to the shared two-retry cap", async () => {
+		let attempts = 0;
+		globalThis.fetch = (async () => {
+			attempts += 1;
+			if (attempts < 3)
+				return new Response("busy", {
+					status: 429,
+					headers: { "retry-after": "0" },
+				});
+			return Response.json([{ id: "C", text: "ok" }]);
+		}) as unknown as typeof fetch;
+		await expect(
+			listComments("I", { config, maxRetries: 99 }),
+		).resolves.toEqual([{ id: "C", text: "ok" }]);
+		expect(attempts).toBe(3);
+	});
+
 	test("does not retry 429/500 mutation failures and keeps errors credential-safe", async () => {
 		for (const status of [429, 500]) {
 			let attempts = 0;

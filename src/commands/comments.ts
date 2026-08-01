@@ -189,7 +189,9 @@ export function registerCommentsCommands(
 	context: CommandContext,
 ): void {
 	group.addOption(new Option("--json", "write a versioned JSON envelope"));
-	group.action((_options, command: CommanderCommand) => command.help());
+	group.action(() => {
+		context.stdout.write(group.helpInformation());
+	});
 
 	const list = group
 		.command("list <issue>")

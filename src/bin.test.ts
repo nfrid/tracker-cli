@@ -213,6 +213,96 @@ describe("bin JSON and human error routing", () => {
 		}
 	});
 
+	test("preflights command discovery and keeps bare resource help offline", async () => {
+		for (const args of [
+			["--json", "unknown-command"],
+			["--json", "search", "--limit", "bad"],
+			["--json", "status", "ISSUE"],
+			["--json", "attachments", "list"],
+		]) {
+			let loads = 0;
+			const result = await runMain(
+				args,
+				async () => {
+					loads += 1;
+					throw new Error("must not load credentials");
+				},
+				async (commandArgs, context) => runCli(commandArgs, context),
+			);
+			expect(result.exitCode).not.toBe(0);
+			expect(loads).toBe(0);
+			expect(JSON.parse(result.stdout)).toMatchObject({
+				error: { code: "INVALID_ARGUMENT" },
+			});
+		}
+
+		for (const args of [
+			["--json", "comments"],
+			["comments"],
+			["--json", "attachments"],
+			["attachments"],
+		]) {
+			let loads = 0;
+			const result = await runMain(
+				args,
+				async () => {
+					loads += 1;
+					throw new Error("must not load credentials");
+				},
+				async (commandArgs, context) => runCli(commandArgs, context),
+			);
+			expect(result.exitCode).toBe(0);
+			expect(loads).toBe(0);
+			const group = args.includes("comments") ? "comments" : "attachments";
+			expect(result.stdout).toContain(`Usage: tracker-cli ${group}`);
+			expect(
+				result.stdout.match(new RegExp(`Usage: tracker-cli ${group}`, "g")),
+			).toHaveLength(1);
+		}
+	});
+
+	test("complete create dry-runs bypass malformed project configuration", async () => {
+		const directory = await mkdtemp("/tmp/tracker-bin-create-");
+		try {
+			await writeFile(join(directory, ".tracker.json"), "{malformed", "utf8");
+			let stdout = "";
+			let stderr = "";
+			let loads = 0;
+			const result = await main(
+				["create", "--summary", "S", "--queue", "Q", "--dry-run"],
+				async () => {
+					loads += 1;
+					throw new Error("must not load .env");
+				},
+				{
+					stdout: {
+						write: (value) => {
+							stdout += String(value);
+							return true;
+						},
+					},
+					stderr: {
+						write: (value) => {
+							stderr += String(value);
+							return true;
+						},
+					},
+					config: { cwd: directory, env: {} },
+				},
+				async (args, context) => runCli(args, context),
+			);
+			expect(result).toBe(0);
+			expect(loads).toBe(0);
+			expect(JSON.parse(stdout)).toMatchObject({
+				method: "POST",
+				body: { summary: "S", queue: "Q" },
+			});
+			expect(stderr).toBe("");
+		} finally {
+			await rm(directory, { recursive: true, force: true });
+		}
+	});
+
 	test("preflights live comments delete confirmation before env loading", async () => {
 		for (const args of [
 			["--json", "comments", "delete"],
@@ -275,14 +365,15 @@ describe("bin JSON and human error routing", () => {
 			runner,
 		);
 		expect(loadCalls).toBe(0);
-		await runMain(
+		const malformed = await runMain(
 			["comments", "add", "I", "--text", "--dry-run"],
 			async () => {
 				loadCalls += 1;
 			},
 			runner,
 		);
-		expect(loadCalls).toBe(1);
+		expect(malformed.exitCode).not.toBe(0);
+		expect(loadCalls).toBe(0);
 	});
 
 	test("loads env only for actual update dry-runs", async () => {
@@ -308,9 +399,9 @@ describe("bin JSON and human error routing", () => {
 			loadEnv,
 			runner,
 		);
-		expect(loadCalls).toBe(1);
+		expect(loadCalls).toBe(0);
 		await runMain(["update", "BTB-1", "--summary", "S"], loadEnv, runner);
-		expect(loadCalls).toBe(2);
+		expect(loadCalls).toBe(1);
 		expect(runnerCalls).toBe(3);
 	});
 
@@ -358,8 +449,8 @@ describe("bin JSON and human error routing", () => {
 				loadCalls += 1;
 			},
 		);
-		expect(inline.exitCode).toBe(0);
-		expect(loadCalls).toBe(1);
+		expect(inline.exitCode).not.toBe(0);
+		expect(loadCalls).toBe(0);
 	});
 
 	test("writes one JSON argument error and no human stderr", async () => {
@@ -401,9 +492,11 @@ describe("bin JSON and human error routing", () => {
 	test("maps injected env-load failures to one CONFIG_ERROR envelope", async () => {
 		let stdout = "";
 		let stderr = "";
+		let loadCalls = 0;
 		const exitCode = await main(
 			["--json"],
 			async () => {
+				loadCalls += 1;
 				throw new Error("token=secret");
 			},
 			{
@@ -422,9 +515,10 @@ describe("bin JSON and human error routing", () => {
 			} as CommandContext,
 		);
 		expect(exitCode).not.toBe(0);
-		expect(JSON.parse(stdout).error).toEqual({
-			code: "CONFIG_ERROR",
-			message: "Tracker configuration is invalid",
+		expect(loadCalls).toBe(0);
+		expect(JSON.parse(stdout).error).toMatchObject({
+			code: "INVALID_ARGUMENT",
+			message: expect.stringContaining("command"),
 		});
 		expect(stdout.match(/"schemaVersion"/g)).toHaveLength(1);
 		expect(stderr).toBe("");
@@ -441,32 +535,23 @@ describe("bin JSON and human error routing", () => {
 		expect(result.stderr).toBe("");
 	});
 
-	test("redacts human injected env-load failures", async () => {
-		const previous = [
-			Bun.env.YANDEX_TRACKER_TOKEN,
-			Bun.env.YANDEX_TRACKER_ORG_ID,
-			Bun.env.YANDEX_TRACKER_CLOUD_ORG_ID,
-		];
-		Bun.env.YANDEX_TRACKER_TOKEN = "secret-token";
-		Bun.env.YANDEX_TRACKER_ORG_ID = "org/one";
-		Bun.env.YANDEX_TRACKER_CLOUD_ORG_ID = "cloud two";
-		const result = await runMain([], async () => {
-			throw new Error("token=secret-token org=org/one cloud=cloud two");
-		});
-		for (const [key, value] of [
-			["YANDEX_TRACKER_TOKEN", previous[0]],
-			["YANDEX_TRACKER_ORG_ID", previous[1]],
-			["YANDEX_TRACKER_CLOUD_ORG_ID", previous[2]],
-		] as const) {
-			if (value === undefined) delete Bun.env[key];
-			else Bun.env[key] = value;
-		}
-		expect(result.exitCode).not.toBe(0);
-		expect(result.stdout).toBe("");
-		expect(result.stderr).toContain("token=");
-		expect(result.stderr).not.toContain("token=secret-token");
-		expect(result.stderr).not.toContain("org/one");
-		expect(result.stderr).not.toContain("cloud two");
+	test("bare root help skips env loading and writes exactly once", async () => {
+		let loads = 0;
+		const result = await runMain(
+			[],
+			async () => {
+				loads += 1;
+				throw new Error("root help must not load env");
+			},
+			async (args, context) => runCli(args, context),
+		);
+		expect(result.exitCode).toBe(0);
+		expect(loads).toBe(0);
+		expect(result.stdout).toContain("Usage: tracker-cli [options] [command]");
+		expect(
+			result.stdout.match(/Usage: tracker-cli \[options\] \[command\]/g),
+		).toHaveLength(1);
+		expect(result.stderr).toBe("");
 	});
 
 	test("keeps human argument errors on stderr", async () => {

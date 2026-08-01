@@ -11,13 +11,25 @@ import {
 	runCli,
 	snapshotCommandContext,
 	snapshotContextStreams,
+	validateCommanderArgs,
 	validateOutputOptions,
 } from "./cli.ts";
 import { validateAttachmentCliArgs } from "./commands/attachments.ts";
 import { validateChecklistCliArgs } from "./commands/checklist.ts";
+import {
+	parseCommentsAddArgs,
+	parseCommentsDeleteArgs,
+	parseCommentsEditArgs,
+	parseCommentsListArgs,
+} from "./commands/comments.ts";
+import { parseCreateArgs } from "./commands/create.ts";
 import { validateLinksCliArgs } from "./commands/links.ts";
+import { parseSearchArgs } from "./commands/search.ts";
 import { validateSprintsCliArgs } from "./commands/sprints.ts";
+import { parseStatusArgs } from "./commands/status.ts";
+import { parseTransitionsArgs } from "./commands/transitions.ts";
 import type { CommandContext } from "./commands/types.ts";
+import { parseUpdateArgs } from "./commands/update.ts";
 import { loadTrackerEnv } from "./env.ts";
 import { CliError } from "./errors.ts";
 import {
@@ -63,7 +75,15 @@ export async function main(
 		return getCliExitCode(error);
 	}
 	try {
-		validateMutationPreflight(args);
+		if (
+			!isHelpOrVersion(args) &&
+			(getCliCommand(args) !== undefined ||
+				getPositionalAfterOptions(args).length > 0)
+		) {
+			await validateCommanderArgs(args);
+			validateCommandArguments(args);
+			validateMutationPreflight(args);
+		}
 	} catch (error) {
 		if (json && errorContext !== undefined)
 			writeCliJsonError(errorContext, error);
@@ -74,15 +94,7 @@ export async function main(
 		return getCliExitCode(error);
 	}
 	try {
-		if (
-			!isHelpOrVersion(args) &&
-			!isUpdateDryRun(args) &&
-			!isMutationDryRun(args) &&
-			!isWorklogsGroupInvocation(args) &&
-			!isLinksGroupInvocation(args) &&
-			!isChecklistGroupInvocation(args) &&
-			!isSprintsGroupInvocation(args)
-		) {
+		if (shouldLoadEnvironment(args)) {
 			await loadEnv();
 		}
 	} catch (error) {
@@ -111,11 +123,84 @@ export async function main(
 	}
 }
 
+function shouldLoadEnvironment(args: string[]): boolean {
+	if (args.length === 0) return false;
+	if (isHelpOrVersion(args) || isMutationDryRun(args)) return false;
+	if (isAttachmentsGroupInvocation(args)) return false;
+	if (isCommentsGroupInvocation(args)) return false;
+	if (isWorklogsGroupInvocation(args)) return false;
+	if (isLinksGroupInvocation(args)) return false;
+	if (isChecklistGroupInvocation(args)) return false;
+	if (isSprintsGroupInvocation(args)) return false;
+	const positional = getPositionalAfterOptions(args);
+	if (
+		positional[0] === "config" &&
+		!["show", "check"].includes(positional[1] ?? "")
+	)
+		return false;
+	return getCliCommand(args) !== undefined;
+}
+
+/** Parse command-specific arguments before loading credentials. */
+function validateCommandArguments(args: string[]): void {
+	const command = getCliCommand(args);
+	if (command === undefined) return;
+	const index = findCommandIndex(args, command);
+	if (index === undefined) return;
+	const tail = args.slice(index + 1);
+	if (command === "create") parseCreateArgs(tail);
+	else if (command === "update") parseUpdateArgs(tail);
+	else if (command === "search") parseSearchArgs(tail);
+	else if (command === "status") parseStatusArgs(tail);
+	else if (command === "transitions") parseTransitionsArgs(tail);
+	else if (command === "comments") validateCommentsArgs(tail);
+}
+
+function validateCommentsArgs(args: string[]): void {
+	const operation = args[0];
+	if (operation === undefined) return;
+	const tail = args.slice(1);
+	if (operation === "list") parseCommentsListArgs(tail);
+	else if (operation === "add") parseCommentsAddArgs(tail);
+	else if (operation === "edit") parseCommentsEditArgs(tail);
+	else if (operation === "delete") parseCommentsDeleteArgs(tail);
+}
+
+function findCommandIndex(args: string[], command: string): number | undefined {
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === undefined) continue;
+		if (PRE_FLIGHT_VALUE_OPTIONS.has(arg)) {
+			index += 1;
+			continue;
+		}
+		if (
+			[...PRE_FLIGHT_VALUE_OPTIONS].some((option) =>
+				arg.startsWith(`${option}=`),
+			)
+		)
+			continue;
+		if (arg === command) return index;
+	}
+	return undefined;
+}
+
 export function isUpdateDryRun(args: string[]): boolean {
 	return getCliCommand(args) === "update" && args.includes("--dry-run");
 }
 
-/** Bare worklogs is a help invocation and must not resolve configuration. */
+/** Bare attachments is a help invocation and must not resolve configuration. */
+export function isAttachmentsGroupInvocation(args: string[]): boolean {
+	if (getCliCommand(args) !== "attachments") return false;
+	return getPositionalAfterOptions(args).length === 1;
+}
+
+/** Bare comments is a help invocation and must not resolve configuration. */
+export function isCommentsGroupInvocation(args: string[]): boolean {
+	if (getCliCommand(args) !== "comments") return false;
+	return getPositionalAfterOptions(args).length === 1;
+}
+
 export function isWorklogsGroupInvocation(args: string[]): boolean {
 	if (getCliCommand(args) !== "worklogs") return false;
 	return getPositionalAfterOptions(args).length === 1;
@@ -491,7 +576,27 @@ function missingDeleteArgument(name: "issue" | "comment-id"): CliError {
 }
 
 /** Skip .env loading only for a genuine resource mutation dry-run flag. */
+export function isCreateDryRun(args: string[]): boolean {
+	if (getCliCommand(args) !== "create") return false;
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === undefined) continue;
+		if (PRE_FLIGHT_VALUE_OPTIONS.has(arg)) {
+			index += 1;
+			continue;
+		}
+		if (
+			arg.startsWith("--") &&
+			PRE_FLIGHT_VALUE_OPTIONS.has(arg.slice(0, arg.indexOf("=")))
+		)
+			continue;
+		if (arg === "--dry-run") return true;
+	}
+	return false;
+}
+
 export function isMutationDryRun(args: string[]): boolean {
+	if (isCreateDryRun(args)) return true;
 	if (isUpdateDryRun(args)) return true;
 	if (isCommentsMutationDryRun(args)) return true;
 	if (isWorklogsMutationDryRun(args)) return true;
@@ -746,6 +851,7 @@ function cliErrorOptions(
 				: noColorCount > 0
 					? "never"
 					: "auto",
+		environment: streams.config?.env,
 		format:
 			format === "json" ||
 			format === "pretty" ||
